@@ -4,7 +4,7 @@
 // Incrementing CACHE_VERSION will kick off the install event and force
 // previously cached resources to be updated from the network.
 /** @type {string} */
-const CACHE_VERSION = '1798692513|4307134';
+const CACHE_VERSION = '1798696078|4273065';
 /** @type {string} */
 const CACHE_PREFIX = 'Lacalle Kart-sw-cache-';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
@@ -14,10 +14,10 @@ const OFFLINE_URL = 'index.offline.html';
 const ENSURE_CROSSORIGIN_ISOLATION_HEADERS = false;
 // Files that will be cached on load.
 /** @type {string[]} */
-const CACHED_FILES = ["index.html","jogo-ef38a4334e.js","index.offline.html","index.icon.png","index.apple-touch-icon.png","jogo-ef38a4334e.audio.worklet.js","jogo-ef38a4334e.audio.position.worklet.js"];
+const CACHED_FILES = ["index.html","jogo-2d8db5eebd.js","index.offline.html","index.icon.png","index.apple-touch-icon.png","jogo-2d8db5eebd.audio.worklet.js","jogo-2d8db5eebd.audio.position.worklet.js"];
 // Files that we might not want the user to preload, and will only be cached on first load.
 /** @type {string[]} */
-const CACHEABLE_FILES = ["jogo-ef38a4334e.wasm","jogo-ef38a4334e.pck","jogo-ef38a4334e-pc.pck"];
+const CACHEABLE_FILES = ["jogo-2d8db5eebd.wasm","jogo-2d8db5eebd.pck","jogo-2d8db5eebd-pc.pck"];
 const FULL_CACHE = CACHED_FILES.concat(CACHEABLE_FILES);
 
 self.addEventListener('install', (event) => {

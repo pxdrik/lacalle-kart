@@ -95,6 +95,53 @@ body {
 <link rel="manifest" href="index.manifest.json">
 
 	<script>navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});</script>
+<script>
+// Se o jogo nao abrir, mostra na tela o que aconteceu, para dar para tirar um print
+(() => {
+  const erros = [];
+  const anota = (m) => { if (m && erros.length < 8) erros.push(String(m).slice(0, 240)); };
+  let caixa = null;
+  const mostra = (titulo, mesmoAberto) => {
+    if ((window.lacalleAbriu && !mesmoAberto) || caixa || !document.body) return;
+    const aviso = document.getElementById('status-notice');
+    anota(aviso && aviso.innerText.trim());
+    caixa = document.createElement('div');
+    caixa.id = 'lacalle-aviso';
+    caixa.style.cssText = 'position:fixed;inset:0;z-index:99;padding:20px;overflow:auto;background:#0a0a0a;color:#fff;font:15px/1.45 monospace';
+    const texto = document.createElement('pre');
+    texto.style.cssText = 'white-space:pre-wrap;word-break:break-word';
+    texto.textContent = titulo + '\n\nTire um print desta tela.\n\n' + (erros.join('\n') || 'sem mensagem de erro')
+      + '\n\n' + navigator.userAgent + '\ntela ' + innerWidth + 'x' + innerHeight + ' @' + devicePixelRatio;
+    const botao = document.createElement('button');
+    botao.textContent = 'Limpar e tentar de novo';
+    botao.style.cssText = 'font:16px sans-serif;padding:14px 18px;background:#e3000f;color:#fff;border:0;border-radius:6px';
+    botao.onclick = async () => {
+      try {
+        for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+        for (const k of await caches.keys()) await caches.delete(k);
+      } catch (e) { /* sem service worker */ }
+      location.reload();
+    };
+    caixa.append(texto, botao);
+    document.body.appendChild(caixa);
+  };
+  addEventListener('error', (e) => {
+    anota(e.message || (e.target && e.target.src && 'não carregou ' + e.target.src));
+    setTimeout(() => mostra('O jogo parou ao abrir'), 8000);
+  }, true);
+  addEventListener('unhandledrejection', (e) => anota(e.reason && (e.reason.message || e.reason)));
+  addEventListener('webglcontextlost', () => { anota('WebGL context lost'); setTimeout(() => mostra('O vídeo do jogo parou', true), 3000); }, true);
+  const original = console.error;
+  console.error = (...a) => { anota(a.join(' ')); original.apply(console, a); };
+  let parado = 0;
+  const vigia = setInterval(() => {
+    if (window.lacalleAbriu) { clearInterval(vigia); return; }
+    const barra = document.getElementById('status-progress');
+    parado = !barra || barra.value >= barra.max ? parado + 1 : 0;      // so conta depois de baixar tudo
+    if (parado >= 40) mostra('O jogo baixou mas não abriu');
+  }, 1000);
+})();
+</script>
 </head>
 	<body>
 		<canvas id="canvas">
@@ -111,13 +158,13 @@ body {
 			<div id="status-notice"></div>
 		</div>
 
-		<script src="jogo-ef38a4334e.js"></script>
+		<script src="jogo-2d8db5eebd.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"jogo-ef38a4334e","experimentalVK":false,"fileSizes":{"jogo-ef38a4334e.pck":8928904,"jogo-ef38a4334e.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"serviceWorker":"index.service.worker.js"};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"jogo-2d8db5eebd","experimentalVK":false,"fileSizes":{"jogo-2d8db5eebd.pck":8929768,"jogo-2d8db5eebd.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"serviceWorker":"index.service.worker.js"};
 const GODOT_THREADS_ENABLED = false;
 if ((() => { const g = document.createElement('canvas').getContext('webgl2'); return !!(g && g.getExtension('WEBGL_compressed_texture_s3tc')); })()) {
-	GODOT_CONFIG.mainPack = 'jogo-ef38a4334e-pc.pck';
-	GODOT_CONFIG.fileSizes = { 'jogo-ef38a4334e-pc.pck': 8928904, 'jogo-ef38a4334e.wasm': 39514754 };
+	GODOT_CONFIG.mainPack = 'jogo-2d8db5eebd-pc.pck';
+	GODOT_CONFIG.fileSizes = { 'jogo-2d8db5eebd-pc.pck': 8929768, 'jogo-2d8db5eebd.wasm': 39514754 };
 }
 const engine = new Engine(GODOT_CONFIG);
 

@@ -5,6 +5,8 @@ Granja Viana, Speedland e R11). No celular, deitado: toque na pista; arraste à 
 acelerador à direita; CORRER larga com os 9; PAUSA e depois MENU para trocar de pista. No PC: WASD ou setas, Enter
 corre, Esc pausa e Backspace volta ao menu.
 
+Se o jogo não abrir, a própria página mostra um aviso com o erro: tire um print dele.
+
 No navegador o visual é de joguinho: cores chapadas em vez de luz e textura de vídeo, pisos e céu lisos, árvores e
 pneus simples, com o kart "Gokart" e o piloto "race driver" no lugar dos modelos feitos a partir do vídeo
 (`comum/desenho.gd`). A física roda a 120 Hz em vez de 240, e não há modo noite. O jogo instalado não muda.

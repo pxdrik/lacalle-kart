@@ -454,10 +454,10 @@ index 0000000..56ffde7
 +	print("TESTE FIM")
 diff --git a/comum/toque.gd b/comum/toque.gd
 new file mode 100644
-index 0000000..1c725f3
+index 0000000..6d3e36e
 --- /dev/null
 +++ b/comum/toque.gd
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,188 @@
 +extends CanvasLayer
 +## Prototipo web/celular: volante e pedais na tela. Polegar esquerdo arrasta = direcao; direita = freio e acelerador.
 +## Usa as mesmas acoes do teclado (como o volante_webcam.gd): kart, fisica e IA nao mudam.
@@ -527,7 +527,16 @@ index 0000000..1c725f3
 +	}
 +
 +
++func _em_pe() -> bool:
++	return _tela.size.y > _tela.size.x
++
++
 +func _input(e: InputEvent) -> void:
++	if _em_pe():
++		_tem_toque = _tem_toque or e is InputEventScreenTouch
++		_dedos.clear()
++		_dir = 0.0
++		return
 +	if _no_menu():
 +		_tem_toque = _tem_toque or e is InputEventScreenTouch
 +		_dedos.clear()
@@ -588,6 +597,7 @@ index 0000000..1c725f3
 +
 +
 +func _process(_dt: float) -> void:
++	_tela.mouse_filter = Control.MOUSE_FILTER_STOP if _em_pe() else Control.MOUSE_FILTER_IGNORE
 +	_tela.queue_redraw()
 +	var agora := Time.get_ticks_msec()
 +	if agora - _hora >= 1000:
@@ -607,8 +617,14 @@ index 0000000..1c725f3
 +	var fonte := ThemeDB.fallback_font
 +	var t := _tela.size
 +	if t.y > t.x:
-+		_tela.draw_rect(Rect2(Vector2.ZERO, t), Color.BLACK)
-+		_tela.draw_string(fonte, Vector2(0, t.y * 0.5), "VIRE O CELULAR", HORIZONTAL_ALIGNMENT_CENTER, t.x, 48)
++		_tela.draw_rect(Rect2(Vector2.ZERO, t), Color("0a0a0a"))
++		_tela.draw_string(fonte, Vector2(0, t.y * 0.34), "DEITE O CELULAR", HORIZONTAL_ALIGNMENT_CENTER, t.x, int(t.x * 0.095), Color("e3000f"))
++		var y := t.y * 0.34 + t.x * 0.14
++		for frase in ["O jogo abriu. Ele só funciona deitado.", "A tela não virou? Desligue o bloqueio de rotação.",
++				"Abriu pelo WhatsApp ou Instagram? Escolha abrir no navegador."]:
++			var tam := int(t.x * 0.052)
++			_tela.draw_multiline_string(fonte, Vector2(t.x * 0.07, y), frase, HORIZONTAL_ALIGNMENT_CENTER, t.x * 0.86, tam)
++			y += fonte.get_multiline_string_size(frase, HORIZONTAL_ALIGNMENT_CENTER, t.x * 0.86, tam).y + t.x * 0.06
 +		return
 +	if _no_menu():
 +		return
@@ -632,10 +648,10 @@ index 0000000..1c725f3
 +	_tela.draw_circle(centro + Vector2(_dir * meia, 0), t.y * 0.07, Color(1, 1, 1, 0.45))
 diff --git a/comum/web_leve.gd b/comum/web_leve.gd
 new file mode 100644
-index 0000000..dba0995
+index 0000000..72cd851
 --- /dev/null
 +++ b/comum/web_leve.gd
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,155 @@
 +extends Node
 +## So no navegador: deixa o desenho mais leve. Fisica, IA e o jogo instalado nao mudam.
 +## ?medir=nome,nome no endereco liga so os cortes citados e escreve o fps no console (para comparar).
@@ -674,6 +690,7 @@ index 0000000..dba0995
 +		add_child(fim)
 +	get_tree().node_added.connect(_no_novo)
 +	_desenhar_primeira_cena()
++	_avisar_que_abriu()
 +	var pista = JavaScriptBridge.eval("new URLSearchParams(location.search).get('pista')")
 +	if str(JavaScriptBridge.eval("location.search")).contains("teste"):
 +		add_child(load("res://comum/teste_web.gd").new())
@@ -688,6 +705,15 @@ index 0000000..dba0995
 +	if "escala" in _ligados:
 +		get_window().size_changed.connect(_escalar)
 +		_escalar()
++
++
++# a pagina (pos_export.py) mostra um aviso com o erro se isto nao chegar
++func _avisar_que_abriu() -> void:
++	while get_tree().current_scene == null or not get_tree().current_scene.is_node_ready():
++		await get_tree().process_frame
++	await RenderingServer.frame_post_draw
++	await RenderingServer.frame_post_draw
++	JavaScriptBridge.eval("window.lacalleAbriu = 1")
 +
 +
 +func _ir_direto(id: String) -> void:

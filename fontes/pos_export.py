@@ -36,6 +36,9 @@ escolha = ("if ((() => { const g = document.createElement('canvas').getContext('
 pagina = trocar(pagina, 'const engine = new Engine(GODOT_CONFIG);', escolha + 'const engine = new Engine(GODOT_CONFIG);')
 # quem abriu a versao anterior ainda tem o service worker dela: pede a troca ja
 pagina = trocar(pagina, '</head>', "<script>navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});</script>\n</head>")
+# aviso na tela, com o erro, se o jogo nao abrir (aviso.js ao lado deste arquivo)
+aviso = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'aviso.js'), encoding='utf-8').read()
+pagina = trocar(pagina, '</head>', '<script>\n' + aviso + '</script>\n</head>')
 gravar('index.html', pagina)
 
 # 3) service worker: versao nova vale na hora e busca tudo no servidor, nao no que o navegador guardou
