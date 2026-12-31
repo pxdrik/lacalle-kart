@@ -1,10 +1,15 @@
 # Lacalle Kart
 
-Versão web (celular e PC) do Simulador de Kart dos Mallucos (só a pista Raposo). No celular, deitado: arraste à
-esquerda para virar; freio e acelerador à direita; CORRER larga com os 9. No PC: WASD ou setas, Enter corre.
-No navegador o visual é de joguinho: cores chapadas em vez de luz e textura de vídeo, com o kart "Gokart" e o piloto
-"race driver" no lugar dos modelos feitos a partir do vídeo (`comum/desenho.gd`). A física roda a 120 Hz em vez de 240.
-O jogo instalado não muda.
+Versão web (celular e PC) do Simulador de Kart dos Mallucos: menu com as seis pistas (Raposo, Interlagos, Santa Cruz,
+Granja Viana, Speedland e R11). No celular, deitado: toque na pista; arraste à esquerda para virar; freio e
+acelerador à direita; CORRER larga com os 9; PAUSA e depois MENU para trocar de pista. No PC: WASD ou setas, Enter
+corre, Esc pausa e Backspace volta ao menu.
+
+No navegador o visual é de joguinho: cores chapadas em vez de luz e textura de vídeo, pisos e céu lisos, árvores e
+pneus simples, com o kart "Gokart" e o piloto "race driver" no lugar dos modelos feitos a partir do vídeo
+(`comum/desenho.gd`). A física roda a 120 Hz em vez de 240, e não há modo noite. O jogo instalado não muda.
+
+`?pista=interlagos` (ou `raposo`, `santacruz`, `granja`, `speedland`, `r11`) no fim do link abre direto na pista.
 
 A raiz deste repositório é o jogo já exportado (Godot 4.7.2), pronto para hospedagem estática com HTTPS.
 

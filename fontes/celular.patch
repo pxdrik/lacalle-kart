@@ -1,9 +1,41 @@
+diff --git a/comum/arvores.gd b/comum/arvores.gd
+index bba40e0..283b926 100644
+--- a/comum/arvores.gd
++++ b/comum/arvores.gd
+@@ -47,9 +47,13 @@ static func criar(pai: Node3D, lista: Array) -> void:
+ 	miolo.radial_segments = 8
+ 	miolo.rings = 4
+ 	miolo.material = _fosco(Color(0.022, 0.045, 0.014))
++	var web := OS.has_feature("web")      # no navegador: copa lisa de um verde por arvore, sem as folhas soltas
++	if web:
++		miolo.material = _fosco(Color.WHITE)
++		(miolo.material as StandardMaterial3D).vertex_color_use_as_albedo = true
+ 	var troncos := _varias(pai, tronco, lista.size())
+-	var miolos := _varias(pai, miolo, lista.size())
+-	var copas := _varias(pai, folhas, lista.size() * N, true)
++	var miolos := _varias(pai, miolo, lista.size(), web)
++	var copas: MultiMesh = null if web else _varias(pai, folhas, lista.size() * N, true)
+ 	var r := RandomNumberGenerator.new()
+ 	r.seed = 7
+ 	for i in lista.size():
+@@ -60,7 +64,10 @@ static func criar(pai: Node3D, lista: Array) -> void:
+ 		var centro := pe + Vector3(0, alt - meia, 0)
+ 		var tom := r.randf_range(0.75, 1.2)
+ 		troncos.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(1, alt - meia, 1)), pe + Vector3(0, (alt - meia) * 0.5, 0)))
+-		miolos.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(raio, meia, raio) * 1.2), centro))
++		miolos.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(raio, meia, raio) * (1.9 if web else 1.2)), centro))
++		if web:
++			miolos.set_instance_color(i, Color(0.16, 0.45, 0.12) * clampf(tom, 0.8, 1.15))
++			continue
+ 		for k in N:
+ 			var d := Vector3(r.randfn(), r.randfn(), r.randfn()).normalized() * r.randf_range(0.62, 1.05)
+ 			var giro := Basis.from_euler(Vector3(r.randf_range(-0.9, 0.9), r.randf() * TAU, r.randf() * TAU))
 diff --git a/comum/desenho.gd b/comum/desenho.gd
 new file mode 100644
-index 0000000..f74ca20
+index 0000000..7fc19d2
 --- /dev/null
 +++ b/comum/desenho.gd
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,259 @@
 +extends RefCounted
 +## Visual de joguinho (so no navegador): cores chapadas em tres tons, sem calculo de luz, reflexo ou relevo.
 +## As texturas dos modelos continuam. Alem do visual, pesa bem menos na placa de video.
@@ -49,6 +81,117 @@ index 0000000..f74ca20
 +	ALBEDO = mix(c, vec3(0.85, 0.55, 0.02), linha);
 +}
 +"""
++
++# Pistas abertas: grama em faixas, asfalto liso com a linha branca da borda e zebra vermelha e branca, tirados do mesmo
++# mapa que a fisica le (0 grama, meio asfalto, alto zebra)
++const MAPA_ABERTO := """
++shader_type spatial;
++render_mode unshaded;
++uniform sampler2D mascara : filter_linear_mipmap, repeat_disable;
++uniform vec2 tamanho;
++varying vec2 m;
++varying float inclin;
++"""
++const PINTA_ABERTO := """
++float le(vec2 uv) { return texture(mascara, uv).r; }
++void fragment() {
++	vec2 uv = m / tamanho;
++	float s = uv == clamp(uv, vec2(0.0), vec2(1.0)) ? le(uv) : 0.0;
++	vec3 c = mix(vec3(0.115, 0.370, 0.052), vec3(0.150, 0.450, 0.070), step(0.5, fract((m.x + m.y) / 10.0)));
++	if (s > 0.25) {
++		c = vec3(0.135, 0.148, 0.180);
++		vec2 d = vec2(0.35) / tamanho;
++		float menor = min(min(le(uv + vec2(d.x, 0.0)), le(uv - vec2(d.x, 0.0))), min(le(uv + vec2(0.0, d.y)), le(uv - vec2(0.0, d.y))));
++		if (menor < 0.25) {
++			c = vec3(0.75);
++		}
++	}
++	if (s > 0.72) {
++		c = fract((m.x + m.y) / 1.6) < 0.5 ? vec3(0.62, 0.025, 0.012) : vec3(0.80);
++	}
++	ALBEDO = mix(vec3(0.33, 0.30, 0.25), c, step(0.55, inclin));
++}
++"""
++
++# Interlagos: a malha sobe pelas alturas medidas
++const TERRENO := MAPA_ABERTO + """
++uniform sampler2D alturas : filter_nearest;
++uniform vec2 alt_o;
++uniform float alt_passo;
++uniform int alt_n;
++float h(ivec2 c) { return texelFetch(alturas, clamp(c, ivec2(0), ivec2(alt_n - 1)), 0).r; }
++void vertex() {
++	m = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
++	ivec2 c = ivec2(round((m - alt_o) / alt_passo));
++	VERTEX.y = h(c);
++	vec2 d = vec2(h(c + ivec2(1, 0)) - h(c - ivec2(1, 0)), h(c + ivec2(0, 1)) - h(c - ivec2(0, 1))) / (2.0 * alt_passo);
++	inclin = normalize(vec3(-d.x, 1.0, -d.y)).y;
++}
++""" + PINTA_ABERTO
++
++# Granja e Speedland (scripts do Raposo)
++const CAMPO := MAPA_ABERTO + """
++uniform sampler2D alturas : filter_linear, repeat_disable;
++uniform float alt_n = 0.0;
++float alt(vec2 p) { return alt_n > 0.0 ? texture(alturas, (p + 0.5) / alt_n).r : 0.0; }
++void vertex() {
++	m = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
++	VERTEX.y += alt(m);
++	inclin = 1.0;
++}
++""" + PINTA_ABERTO
++
++# Santa Cruz: terraco cinza com as vagas amarelas e as marcas de pneu
++const TERRACO := """
++shader_type spatial;
++render_mode unshaded;
++uniform sampler2D marcas : filter_linear_mipmap, repeat_disable;
++uniform vec2 origem;
++uniform vec2 tamanho;
++varying vec2 mundo;
++void vertex() { mundo = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz; }
++void fragment() {
++	float quadra = mod(floor(mundo.x / 5.0) + floor(mundo.y / 5.0), 2.0);
++	vec3 cor = mix(vec3(0.17, 0.17, 0.18), vec3(0.20, 0.20, 0.21), quadra);
++	float fileira = step(fract(mundo.y / 11.0), 0.46);
++	float dx = min(fract(mundo.x / 2.5), 1.0 - fract(mundo.x / 2.5)) * 2.5;
++	float dz = min(abs(fract(mundo.y / 11.0) - 0.01), abs(fract(mundo.y / 11.0) - 0.455)) * 11.0;
++	float faixa = max(fileira * (1.0 - smoothstep(0.05, 0.08, dx)), 1.0 - smoothstep(0.05, 0.08, dz));
++	cor = mix(cor, vec3(0.85, 0.55, 0.02), faixa);
++	float m = clamp(texture(marcas, (mundo - origem) / tamanho).r, 0.0, 1.0);
++	ALBEDO = mix(cor, vec3(0.025), m * 0.75);
++}
++"""
++
++# Predios e muros: cor chapada, um tom por face, janelas so nos predios altos
++const PREDIO := """
++shader_type spatial;
++render_mode unshaded;
++varying vec3 wpos;
++varying vec3 wnrm;
++varying float base_y;
++varying float topo_y;
++void vertex() {
++	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
++	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
++	base_y = (MODEL_MATRIX * vec4(0.0, -0.5, 0.0, 1.0)).y;
++	topo_y = (MODEL_MATRIX * vec4(0.0, 0.5, 0.0, 1.0)).y;
++}
++void fragment() {
++	float tom = abs(wnrm.y) > 0.5 ? 0.7 : (abs(wnrm.x) > abs(wnrm.z) ? 1.15 : 0.85);
++	vec3 cor = COLOR.rgb;
++	if (abs(wnrm.y) < 0.5 && topo_y - base_y > 5.0) {
++		float horiz = abs(wnrm.x) > abs(wnrm.z) ? wpos.z : wpos.x;
++		vec2 f = fract(vec2(horiz / 3.2, (wpos.y - base_y) / 3.0));
++		float jan = step(0.2, f.x) * step(f.x, 0.8) * step(0.3, f.y) * step(f.y, 0.82) * step(base_y + 3.0, wpos.y) * step(wpos.y, topo_y - 0.9);
++		cor = mix(cor, vec3(0.07, 0.13, 0.22), jan);
++	}
++	ALBEDO = cor * tom;
++}
++"""
++
++const CEU := Color(0.50, 0.77, 0.98)
++const GRAMA_LONGE := Color(0.39, 0.66, 0.27)
 +
 +static var _shaders := {}
 +static var _mats := {}
@@ -104,7 +247,7 @@ index 0000000..f74ca20
 +				_chao.shader.code = CHAO
 +			no.material_override = _chao
 +		elif no.material_override != null:
-+			var d := _trocar(no.material_override)
++			var d := _trocar(no.material_override, no is MultiMeshInstance3D and no.multimesh.use_colors)
 +			if d != null:
 +				no.material_override = d
 +		elif no is MeshInstance3D and no.mesh != null:
@@ -119,19 +262,41 @@ index 0000000..f74ca20
 +				no.material_override = d
 +
 +
-+# a cena inteira: cores puras (sem o filtro de cinema) e os materiais trocados
++# a cena inteira: cores puras (sem o filtro de cinema) e os materiais trocados. Ao ar livre, ceu liso e neblina que
++# esconde o fim do desenho
 +static func cena(raiz: Node) -> void:
++	var aberto := false
 +	for no in raiz.find_children("*", "WorldEnvironment", true, false):
 +		var e: Environment = no.environment
 +		e.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 +		e.tonemap_exposure = 1.0
 +		e.adjustment_enabled = false
 +		e.glow_enabled = false
++		if e.background_mode == Environment.BG_SKY:
++			aberto = true
++			e.background_mode = Environment.BG_COLOR
++			e.background_color = CEU
++			e.sky = null
++			e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
++			e.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
++			e.ssao_enabled = false
++			e.ssil_enabled = false
++			e.fog_enabled = true
++			e.fog_mode = Environment.FOG_MODE_DEPTH
++			e.fog_light_color = CEU
++			e.fog_density = 1.0
++			e.fog_depth_begin = 160.0
++			e.fog_depth_end = 340.0
++			e.fog_aerial_perspective = 0.0
++			e.fog_sky_affect = 0.0
++	if aberto:
++		for no in raiz.find_children("*", "Camera3D", true, false):
++			no.far = 350.0
 +	for no in raiz.find_children("*", "DirectionalLight3D", true, false):
 +		no.visible = false
 +	aplicar(raiz)
 diff --git a/comum/kart_visual.gd b/comum/kart_visual.gd
-index 1b82c67..8c0c942 100644
+index 1b82c67..153517e 100644
 --- a/comum/kart_visual.gd
 +++ b/comum/kart_visual.gd
 @@ -187,7 +187,11 @@ static var _modelos := {}
@@ -156,6 +321,15 @@ index 1b82c67..8c0c942 100644
  
  
  func _montar_raposo(kart, quem: String) -> bool:
+@@ -247,7 +253,7 @@ func _montar_raposo(kart, quem: String) -> bool:
+ 	var piloto: MeshInstance3D = modelo.find_child("piloto*", true, false)
+ 	_recortar_patches(modelo)
+ 	_vestir(piloto)
+-	if poeira > 0.0:
++	if poeira > 0.0 and not OS.has_feature("web"):
+ 		for nome in ["corpo*", "roda_fe*", "roda_fd*", "roda_te*", "roda_td*"]:
+ 			for no in find_children(nome, "MeshInstance3D", true, false):
+ 				no.material_overlay = _po(nome.begins_with("roda"))
 @@ -983,6 +989,9 @@ func atualizar(kart, dt: float) -> void:
  		return
  	_volante.rotation.y = -kart.angulo_esterco * RELACAO_VOLANTE     # o eixo aponta para o piloto: direita e negativo
@@ -280,10 +454,10 @@ index 0000000..56ffde7
 +	print("TESTE FIM")
 diff --git a/comum/toque.gd b/comum/toque.gd
 new file mode 100644
-index 0000000..3c01f35
+index 0000000..1c725f3
 --- /dev/null
 +++ b/comum/toque.gd
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,172 @@
 +extends CanvasLayer
 +## Prototipo web/celular: volante e pedais na tela. Polegar esquerdo arrasta = direcao; direita = freio e acelerador.
 +## Usa as mesmas acoes do teclado (como o volante_webcam.gd): kart, fisica e IA nao mudam.
@@ -329,9 +503,21 @@ index 0000000..3c01f35
 +			Engine.physics_ticks_per_second = 120
 +
 +
++# No menu das pistas os controles somem. So no navegador ha menu; sem o Nucleo (ou no jogo instalado) e sempre corrida
++func _no_menu() -> bool:
++	return Nucleo.pista_atual == ""
++
++
 +func _botoes() -> Dictionary:
 +	var t := _tela.size
 +	var r := t.y * 0.13
++	if _no_menu():
++		return {}
++	if get_tree().paused:
++		return {
++			"menu": [Vector2(t.x * 0.5, t.y * 0.84), r * 0.8, "MENU", Color.WHITE],
++			"pausa": [Vector2(t.x * 0.5 + r * 1.3, r * 0.6), r * 0.5, "VOLTAR", Color.WHITE],
++		}
 +	return {
 +		"acelerar": [Vector2(t.x - r * 3.6, t.y - r * 1.4), r, "ACELERA", Color(0.2, 0.8, 0.3)],
 +		"frear": [Vector2(t.x - r * 6.0, t.y - r * 1.2), r, "FREIO", Color(0.9, 0.25, 0.2)],
@@ -342,6 +528,11 @@ index 0000000..3c01f35
 +
 +
 +func _input(e: InputEvent) -> void:
++	if _no_menu():
++		_tem_toque = _tem_toque or e is InputEventScreenTouch
++		_dedos.clear()
++		_dir = 0.0
++		return
 +	if e is InputEventScreenTouch:
 +		_tem_toque = true
 +		if e.pressed:
@@ -366,6 +557,11 @@ index 0000000..3c01f35
 +
 +
 +func _toque_unico(acao: String) -> void:
++	if acao == "menu":
++		_dedos.clear()
++		_dir = 0.0
++		Nucleo.voltar_ao_menu()
++		return
 +	for apertado in [true, false]:
 +		var ev := InputEventAction.new()
 +		ev.action = acao
@@ -400,6 +596,7 @@ index 0000000..3c01f35
 +		_medidor.text = "%d fps | ritmo do jogo %d%% | fisica %.1f ms | %d desenhos" % [Engine.get_frames_per_second(), roundi(ritmo),
 +			Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)] + "\n" + _placa.left(70)
 +		print(_medidor.text)
++		_medidor.visible = not _no_menu()
 +		if not _detalhes:          # na tela so o fps: o resto fica no console
 +			_medidor.text = "%d fps" % Engine.get_frames_per_second()
 +		_passos = Engine.get_physics_frames()
@@ -413,6 +610,8 @@ index 0000000..3c01f35
 +		_tela.draw_rect(Rect2(Vector2.ZERO, t), Color.BLACK)
 +		_tela.draw_string(fonte, Vector2(0, t.y * 0.5), "VIRE O CELULAR", HORIZONTAL_ALIGNMENT_CENTER, t.x, 48)
 +		return
++	if _no_menu():
++		return
 +	if not _tem_toque:
 +		if Time.get_ticks_msec() - _inicio < 15000:      # as teclas aparecem so no comeco
 +			_tela.draw_string(fonte, Vector2(0, t.y * 0.16), "W A S D ou setas: dirigir  |  Enter: correr  |  C: camera  |  R: voltar a pista  |  Esc: pausa",
@@ -425,16 +624,18 @@ index 0000000..3c01f35
 +		_tela.draw_circle(b[nome][0], b[nome][1], c)
 +		var r: float = b[nome][1]
 +		_tela.draw_string(fonte, b[nome][0] + Vector2(-r, 7), b[nome][2], HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, int(maxf(r * 0.3, 16.0)))
++	if get_tree().paused:
++		return
 +	var centro := Vector2(t.x * 0.17, t.y * 0.82)
 +	var meia := t.x * 0.11
 +	_tela.draw_line(centro - Vector2(meia, 0), centro + Vector2(meia, 0), Color(1, 1, 1, 0.35), 10.0)
 +	_tela.draw_circle(centro + Vector2(_dir * meia, 0), t.y * 0.07, Color(1, 1, 1, 0.45))
 diff --git a/comum/web_leve.gd b/comum/web_leve.gd
 new file mode 100644
-index 0000000..7436480
+index 0000000..dba0995
 --- /dev/null
 +++ b/comum/web_leve.gd
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,145 @@
 +extends Node
 +## So no navegador: deixa o desenho mais leve. Fisica, IA e o jogo instalado nao mudam.
 +## ?medir=nome,nome no endereco liga so os cortes citados e escreve o fps no console (para comparar).
@@ -473,8 +674,13 @@ index 0000000..7436480
 +		add_child(fim)
 +	get_tree().node_added.connect(_no_novo)
 +	_desenhar_primeira_cena()
++	var pista = JavaScriptBridge.eval("new URLSearchParams(location.search).get('pista')")
 +	if str(JavaScriptBridge.eval("location.search")).contains("teste"):
 +		add_child(load("res://comum/teste_web.gd").new())
++		if pista == null:
++			pista = "raposo"
++	if pista != null and Nucleo.PISTAS.any(func(p): return p.id == pista):
++		_ir_direto(str(pista))
 +	if "lod" in _ligados:
 +		get_viewport().mesh_lod_threshold = 4.0       # karts e pilotos distantes usam malhas com menos triangulos
 +	if "msaa" in _ligados:
@@ -482,6 +688,12 @@ index 0000000..7436480
 +	if "escala" in _ligados:
 +		get_window().size_changed.connect(_escalar)
 +		_escalar()
++
++
++func _ir_direto(id: String) -> void:
++	while get_tree().current_scene == null or not get_tree().current_scene.is_node_ready():
++		await get_tree().process_frame
++	Nucleo.ir_para(id, id)
 +
 +
 +# a cena inicial ja esta na arvore quando este no liga o node_added: espera ela ficar pronta
@@ -515,6 +727,7 @@ index 0000000..7436480
 +# navegador cada ordem custa processador. So aparecem os de perto
 +func _no_novo(no: Node) -> void:
 +	if no is Node3D and no.get_parent() == get_tree().root:
++		_espera = 4.0                               # pista nova carregando: nao mexe na resolucao ainda
 +		no.ready.connect(func(): load("res://comum/desenho.gd").cena(no), CONNECT_ONE_SHOT)
 +	if no is Label3D and "textos" in _ligados:
 +		no.visibility_range_end = 22.0
@@ -570,7 +783,7 @@ index 0000000..7436480
 +		_n += 1
 diff --git a/export_presets.cfg b/export_presets.cfg
 new file mode 100644
-index 0000000..f2cf9f4
+index 0000000..f5d8336
 --- /dev/null
 +++ b/export_presets.cfg
 @@ -0,0 +1,45 @@
@@ -579,8 +792,8 @@ index 0000000..f2cf9f4
 +platform="Web"
 +runnable=true
 +export_filter="all_resources"
-+include_filter="*.json,pistas/raposo/data/*.png"
-+exclude_filter="modelos/raposo/*,tools/*,docs/*,pistas/interlagos/*,pistas/santacruz/*,pistas/granja/*,pistas/speedland/*,pistas/r11/*,hub/img/*.webp"
++include_filter="*.json,*.bin,pistas/*/data/*.png"
++exclude_filter="modelos/raposo/*,modelos/race_driver/motoman.fbm/*,tools/*,docs/*,pistas/*/data/*.jpg,pistas/*/data/*.bak"
 +export_path=""
 +
 +[preset.0.options]
@@ -602,8 +815,8 @@ index 0000000..f2cf9f4
 +platform="Web"
 +runnable=false
 +export_filter="all_resources"
-+include_filter="*.json,pistas/raposo/data/*.png"
-+exclude_filter="modelos/raposo/*,tools/*,docs/*,pistas/interlagos/*,pistas/santacruz/*,pistas/granja/*,pistas/speedland/*,pistas/r11/*,hub/img/*.webp"
++include_filter="*.json,*.bin,pistas/*/data/*.png"
++exclude_filter="modelos/raposo/*,modelos/race_driver/motoman.fbm/*,tools/*,docs/*,pistas/*/data/*.jpg,pistas/*/data/*.bak"
 +export_path=""
 +
 +[preset.1.options]
@@ -619,6 +832,199 @@ index 0000000..f2cf9f4
 +progressive_web_app/icon_144x144="res://web/icone.png"
 +progressive_web_app/icon_180x180="res://web/icone.png"
 +progressive_web_app/icon_512x512="res://web/icone.png"
+diff --git a/hub/hub.gd b/hub/hub.gd
+index 28e8bcf..d9fe2de 100644
+--- a/hub/hub.gd
++++ b/hub/hub.gd
+@@ -28,7 +28,7 @@ var _escolhido := false
+ 
+ func _ready() -> void:
+ 	set_anchors_preset(Control.PRESET_FULL_RECT)
+-	DisplayServer.window_set_title("Kart dos Mallucos")
++	DisplayServer.window_set_title("Lacalle Kart" if OS.has_feature("web") else "Kart dos Mallucos")
+ 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+ 	_fundo()
+ 	_cabecalho()
+@@ -50,7 +50,10 @@ func _ready() -> void:
+ 		b.focus_neighbor_right = b.get_path_to(_cartoes[(i + 1) % _cartoes.size()].get_meta("botao"))
+ 		b.focus_neighbor_bottom = b.get_path_to(_cartoes[(i + 3) % _cartoes.size()].get_meta("botao"))
+ 		b.focus_neighbor_top = b.get_path_to(_cartoes[posmod(i - 3, _cartoes.size())].get_meta("botao"))
+-	var rodape := _texto("A / ENTER  correr        ◄ ► ▲ ▼  escolher        ESC  sair", 22, 600, APAGADO)
++	var teclas := "A / ENTER  correr        ◄ ► ▲ ▼  escolher        ESC  sair"
++	if OS.has_feature("web"):      # no navegador nao ha como sair pelo jogo
++		teclas = "TOQUE NA PISTA" if DisplayServer.is_touchscreen_available() else "CLIQUE NA PISTA   ou escolha com as setas e aperte ENTER"
++	var rodape := _texto(teclas, 22, 600, APAGADO)
+ 	rodape.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+ 	_ancorar(rodape, 0.0, 1.0, 1.0, 1.0, -56.0, -20.0)
+ 	add_child(rodape)
+@@ -111,7 +114,7 @@ func _cabecalho() -> void:
+ 	logo.offset_top = 34.0
+ 	logo.offset_bottom = 144.0
+ 	add_child(logo)
+-	var sub := _texto("SIMULADOR  DE  KART", 24, 700, VERMELHO)
++	var sub := _texto("LACALLE  KART" if OS.has_feature("web") else "SIMULADOR  DE  KART", 24, 700, VERMELHO)
+ 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+ 	_ancorar(sub, 0.0, 0.0, 1.0, 0.0, 148.0, 180.0)
+ 	add_child(sub)
+@@ -234,5 +237,5 @@ func _escolher(id: String, nome: String, casa: Control) -> void:
+ 
+ 
+ func _unhandled_input(e: InputEvent) -> void:
+-	if e is InputEventKey and e.pressed and e.keycode == KEY_ESCAPE:
++	if e is InputEventKey and e.pressed and e.keycode == KEY_ESCAPE and not OS.has_feature("web"):
+ 		get_tree().quit()
+diff --git a/hub/img/granja.webp.import b/hub/img/granja.webp.import
+index 230f6c7..6deaec2 100644
+--- a/hub/img/granja.webp.import
++++ b/hub/img/granja.webp.import
+@@ -15,9 +15,9 @@ dest_files=["res://.godot/imported/granja.webp-27686c4fae46fc7f10fefa600f257a01.
+ 
+ [params]
+ 
+-compress/mode=0
++compress/mode=1
+ compress/high_quality=false
+-compress/lossy_quality=0.7
++compress/lossy_quality=0.8
+ compress/uastc_level=0
+ compress/rdo_quality_loss=0.0
+ compress/hdr_compression=1
+@@ -36,5 +36,5 @@ process/premult_alpha=false
+ process/normal_map_invert_y=false
+ process/hdr_as_srgb=false
+ process/hdr_clamp_exposure=false
+-process/size_limit=0
++process/size_limit=800
+ detect_3d/compress_to=1
+diff --git a/hub/img/interlagos.webp.import b/hub/img/interlagos.webp.import
+index 56a5e7e..eedc277 100644
+--- a/hub/img/interlagos.webp.import
++++ b/hub/img/interlagos.webp.import
+@@ -15,9 +15,9 @@ dest_files=["res://.godot/imported/interlagos.webp-e52194a363743377230008148fb43
+ 
+ [params]
+ 
+-compress/mode=0
++compress/mode=1
+ compress/high_quality=false
+-compress/lossy_quality=0.7
++compress/lossy_quality=0.8
+ compress/uastc_level=0
+ compress/rdo_quality_loss=0.0
+ compress/hdr_compression=1
+@@ -36,5 +36,5 @@ process/premult_alpha=false
+ process/normal_map_invert_y=false
+ process/hdr_as_srgb=false
+ process/hdr_clamp_exposure=false
+-process/size_limit=0
++process/size_limit=800
+ detect_3d/compress_to=1
+diff --git a/hub/img/r11.webp.import b/hub/img/r11.webp.import
+index c1b1260..ed2f536 100644
+--- a/hub/img/r11.webp.import
++++ b/hub/img/r11.webp.import
+@@ -15,9 +15,9 @@ dest_files=["res://.godot/imported/r11.webp-af72f79a91550ac4f4fb9170598e0e98.cte
+ 
+ [params]
+ 
+-compress/mode=0
++compress/mode=1
+ compress/high_quality=false
+-compress/lossy_quality=0.7
++compress/lossy_quality=0.8
+ compress/uastc_level=0
+ compress/rdo_quality_loss=0.0
+ compress/hdr_compression=1
+@@ -36,5 +36,5 @@ process/premult_alpha=false
+ process/normal_map_invert_y=false
+ process/hdr_as_srgb=false
+ process/hdr_clamp_exposure=false
+-process/size_limit=0
++process/size_limit=800
+ detect_3d/compress_to=1
+diff --git a/hub/img/raposo.webp.import b/hub/img/raposo.webp.import
+index 124d0ca..2f26b44 100644
+--- a/hub/img/raposo.webp.import
++++ b/hub/img/raposo.webp.import
+@@ -15,9 +15,9 @@ dest_files=["res://.godot/imported/raposo.webp-14c6f51772b6c681564ae666a3344425.
+ 
+ [params]
+ 
+-compress/mode=0
++compress/mode=1
+ compress/high_quality=false
+-compress/lossy_quality=0.7
++compress/lossy_quality=0.8
+ compress/uastc_level=0
+ compress/rdo_quality_loss=0.0
+ compress/hdr_compression=1
+@@ -36,5 +36,5 @@ process/premult_alpha=false
+ process/normal_map_invert_y=false
+ process/hdr_as_srgb=false
+ process/hdr_clamp_exposure=false
+-process/size_limit=0
++process/size_limit=800
+ detect_3d/compress_to=1
+diff --git a/hub/img/santacruz.webp.import b/hub/img/santacruz.webp.import
+index ba22044..56c10c7 100644
+--- a/hub/img/santacruz.webp.import
++++ b/hub/img/santacruz.webp.import
+@@ -15,9 +15,9 @@ dest_files=["res://.godot/imported/santacruz.webp-eb88be7f357a46f803c055461abb17
+ 
+ [params]
+ 
+-compress/mode=0
++compress/mode=1
+ compress/high_quality=false
+-compress/lossy_quality=0.7
++compress/lossy_quality=0.8
+ compress/uastc_level=0
+ compress/rdo_quality_loss=0.0
+ compress/hdr_compression=1
+@@ -36,5 +36,5 @@ process/premult_alpha=false
+ process/normal_map_invert_y=false
+ process/hdr_as_srgb=false
+ process/hdr_clamp_exposure=false
+-process/size_limit=0
++process/size_limit=800
+ detect_3d/compress_to=1
+diff --git a/hub/img/speedland.webp.import b/hub/img/speedland.webp.import
+index c86882f..a93ae63 100644
+--- a/hub/img/speedland.webp.import
++++ b/hub/img/speedland.webp.import
+@@ -15,9 +15,9 @@ dest_files=["res://.godot/imported/speedland.webp-b985c62a1b43355adf85014c6b8965
+ 
+ [params]
+ 
+-compress/mode=0
++compress/mode=1
+ compress/high_quality=false
+-compress/lossy_quality=0.7
++compress/lossy_quality=0.8
+ compress/uastc_level=0
+ compress/rdo_quality_loss=0.0
+ compress/hdr_compression=1
+@@ -36,5 +36,5 @@ process/premult_alpha=false
+ process/normal_map_invert_y=false
+ process/hdr_as_srgb=false
+ process/hdr_clamp_exposure=false
+-process/size_limit=0
++process/size_limit=800
+ detect_3d/compress_to=1
+diff --git a/hub/nucleo.gd b/hub/nucleo.gd
+index 1de69b2..15a0dcd 100644
+--- a/hub/nucleo.gd
++++ b/hub/nucleo.gd
+@@ -118,7 +118,8 @@ func _trocar(id: String, caminho: String, texto: String) -> void:
+ 
+ 
+ func _process(_dt: float) -> void:
+-	_voltar.visible = pista_atual != "" and get_tree().paused and not _trocando
++	var botao_na_tela := OS.has_feature("web") and DisplayServer.is_touchscreen_available()      # comum/toque.gd
++	_voltar.visible = pista_atual != "" and get_tree().paused and not _trocando and not botao_na_tela
+ 
+ 
+ func _input(e: InputEvent) -> void:
 diff --git a/modelos/race_driver/motoman.fbm/Wolf3D_Teeth.jpg.import b/modelos/race_driver/motoman.fbm/Wolf3D_Teeth.jpg.import
 index 1d743b7..062516d 100644
 --- a/modelos/race_driver/motoman.fbm/Wolf3D_Teeth.jpg.import
@@ -1070,7 +1476,7 @@ index 3a5c926..f2e5a34 100644
 +process/size_limit=512
  detect_3d/compress_to=1
 diff --git a/modelos/race_driver/motoman_10.png.import b/modelos/race_driver/motoman_10.png.import
-index c68a321..553c475 100644
+index c68a321..703f372 100644
 --- a/modelos/race_driver/motoman_10.png.import
 +++ b/modelos/race_driver/motoman_10.png.import
 @@ -4,15 +4,16 @@ importer="texture"
@@ -1097,7 +1503,7 @@ index c68a321..553c475 100644
  process/hdr_as_srgb=false
  process/hdr_clamp_exposure=false
 -process/size_limit=0
-+process/size_limit=512
++process/size_limit=4
  detect_3d/compress_to=1
 diff --git a/modelos/race_driver/motoman_11.png.import b/modelos/race_driver/motoman_11.png.import
 index 6328539..6c1201e 100644
@@ -1130,7 +1536,7 @@ index 6328539..6c1201e 100644
 +process/size_limit=512
  detect_3d/compress_to=1
 diff --git a/modelos/race_driver/motoman_12.png.import b/modelos/race_driver/motoman_12.png.import
-index 40c4c8e..4ca941c 100644
+index 40c4c8e..7f92a7b 100644
 --- a/modelos/race_driver/motoman_12.png.import
 +++ b/modelos/race_driver/motoman_12.png.import
 @@ -4,15 +4,16 @@ importer="texture"
@@ -1157,7 +1563,7 @@ index 40c4c8e..4ca941c 100644
  process/hdr_as_srgb=false
  process/hdr_clamp_exposure=false
 -process/size_limit=0
-+process/size_limit=512
++process/size_limit=4
  detect_3d/compress_to=1
 diff --git a/modelos/race_driver/motoman_2.png.import b/modelos/race_driver/motoman_2.png.import
 index 3d79cfe..5d50a5a 100644
@@ -1220,7 +1626,7 @@ index 309093e..48d7930 100644
 +process/size_limit=512
  detect_3d/compress_to=1
 diff --git a/modelos/race_driver/motoman_4.png.import b/modelos/race_driver/motoman_4.png.import
-index a489aea..8bf5647 100644
+index a489aea..2a5891c 100644
 --- a/modelos/race_driver/motoman_4.png.import
 +++ b/modelos/race_driver/motoman_4.png.import
 @@ -4,15 +4,16 @@ importer="texture"
@@ -1247,7 +1653,7 @@ index a489aea..8bf5647 100644
  process/hdr_as_srgb=false
  process/hdr_clamp_exposure=false
 -process/size_limit=0
-+process/size_limit=512
++process/size_limit=4
  detect_3d/compress_to=1
 diff --git a/modelos/race_driver/motoman_5.png.import b/modelos/race_driver/motoman_5.png.import
 index c3a24f6..088254e 100644
@@ -1280,7 +1686,7 @@ index c3a24f6..088254e 100644
 +process/size_limit=512
  detect_3d/compress_to=1
 diff --git a/modelos/race_driver/motoman_6.png.import b/modelos/race_driver/motoman_6.png.import
-index 99e968b..3f2c2c2 100644
+index 99e968b..a050e2e 100644
 --- a/modelos/race_driver/motoman_6.png.import
 +++ b/modelos/race_driver/motoman_6.png.import
 @@ -4,15 +4,16 @@ importer="texture"
@@ -1307,7 +1713,7 @@ index 99e968b..3f2c2c2 100644
  process/hdr_as_srgb=false
  process/hdr_clamp_exposure=false
 -process/size_limit=0
-+process/size_limit=512
++process/size_limit=4
  detect_3d/compress_to=1
 diff --git a/modelos/race_driver/motoman_7.png.import b/modelos/race_driver/motoman_7.png.import
 index 9af72e9..9eb6c9c 100644
@@ -1340,7 +1746,7 @@ index 9af72e9..9eb6c9c 100644
 +process/size_limit=512
  detect_3d/compress_to=1
 diff --git a/modelos/race_driver/motoman_8.png.import b/modelos/race_driver/motoman_8.png.import
-index 04e4d56..e6382cc 100644
+index 04e4d56..704afcf 100644
 --- a/modelos/race_driver/motoman_8.png.import
 +++ b/modelos/race_driver/motoman_8.png.import
 @@ -4,15 +4,16 @@ importer="texture"
@@ -1367,7 +1773,7 @@ index 04e4d56..e6382cc 100644
  process/hdr_as_srgb=false
  process/hdr_clamp_exposure=false
 -process/size_limit=0
-+process/size_limit=512
++process/size_limit=4
  detect_3d/compress_to=1
 diff --git a/modelos/race_driver/motoman_9.png.import b/modelos/race_driver/motoman_9.png.import
 index 447f186..af014f4 100644
@@ -1399,6 +1805,362 @@ index 447f186..af014f4 100644
 -process/size_limit=0
 +process/size_limit=512
  detect_3d/compress_to=1
+diff --git a/pistas/granja/data/borracha_r101.png.import b/pistas/granja/data/borracha_r101.png.import
+index 0dc0009..8dd0c09 100644
+--- a/pistas/granja/data/borracha_r101.png.import
++++ b/pistas/granja/data/borracha_r101.png.import
+@@ -1,40 +1,3 @@
+ [remap]
+ 
+-importer="texture"
+-type="CompressedTexture2D"
+-uid="uid://c2lbhbi4lf4py"
+-path="res://.godot/imported/borracha_r101.png-11c920ef6e7b326d52c332907c4eea6a.ctex"
+-metadata={
+-"vram_texture": false
+-}
+-
+-[deps]
+-
+-source_file="res://pistas/granja/data/borracha_r101.png"
+-dest_files=["res://.godot/imported/borracha_r101.png-11c920ef6e7b326d52c332907c4eea6a.ctex"]
+-
+-[params]
+-
+-compress/mode=0
+-compress/high_quality=false
+-compress/lossy_quality=0.7
+-compress/uastc_level=0
+-compress/rdo_quality_loss=0.0
+-compress/hdr_compression=1
+-compress/normal_map=0
+-compress/channel_pack=0
+-mipmaps/generate=false
+-mipmaps/limit=-1
+-roughness/mode=0
+-roughness/src_normal=""
+-process/channel_remap/red=0
+-process/channel_remap/green=1
+-process/channel_remap/blue=2
+-process/channel_remap/alpha=3
+-process/fix_alpha_border=true
+-process/premult_alpha=false
+-process/normal_map_invert_y=false
+-process/hdr_as_srgb=false
+-process/hdr_clamp_exposure=false
+-process/size_limit=0
+-detect_3d/compress_to=1
++importer="keep"
+diff --git a/pistas/granja/data/superficie_r101.png.import b/pistas/granja/data/superficie_r101.png.import
+index 990e1a0..8dd0c09 100644
+--- a/pistas/granja/data/superficie_r101.png.import
++++ b/pistas/granja/data/superficie_r101.png.import
+@@ -1,40 +1,3 @@
+ [remap]
+ 
+-importer="texture"
+-type="CompressedTexture2D"
+-uid="uid://533lm7f0xlne"
+-path="res://.godot/imported/superficie_r101.png-6537291d51c383462c03c3a0a8fb3f39.ctex"
+-metadata={
+-"vram_texture": false
+-}
+-
+-[deps]
+-
+-source_file="res://pistas/granja/data/superficie_r101.png"
+-dest_files=["res://.godot/imported/superficie_r101.png-6537291d51c383462c03c3a0a8fb3f39.ctex"]
+-
+-[params]
+-
+-compress/mode=0
+-compress/high_quality=false
+-compress/lossy_quality=0.7
+-compress/uastc_level=0
+-compress/rdo_quality_loss=0.0
+-compress/hdr_compression=1
+-compress/normal_map=0
+-compress/channel_pack=0
+-mipmaps/generate=false
+-mipmaps/limit=-1
+-roughness/mode=0
+-roughness/src_normal=""
+-process/channel_remap/red=0
+-process/channel_remap/green=1
+-process/channel_remap/blue=2
+-process/channel_remap/alpha=3
+-process/fix_alpha_border=true
+-process/premult_alpha=false
+-process/normal_map_invert_y=false
+-process/hdr_as_srgb=false
+-process/hdr_clamp_exposure=false
+-process/size_limit=0
+-detect_3d/compress_to=1
++importer="keep"
+diff --git a/pistas/interlagos/scripts/kart.gd b/pistas/interlagos/scripts/kart.gd
+index 7e2e0db..a666a32 100644
+--- a/pistas/interlagos/scripts/kart.gd
++++ b/pistas/interlagos/scripts/kart.gd
+@@ -267,9 +267,16 @@ static func calcular_todos(karts: Array) -> void:
+ const NUCLEOS := 5
+ 
+ # tarefa(0), tarefa(1)... tarefa(n - 1) em varios nucleos; volta quando todas acabam. A tarefa so pode escrever no que e dela
++static var em_serie: bool = OS.has_feature("web")   # no navegador em serie sai um pouco mais barato que dividir em threads
++
++
+ static func em_paralelo(tarefa: Callable, n: int) -> void:
+ 	if n == 0:
+ 		return
++	if em_serie:
++		for i in n:
++			tarefa.call(i)
++		return
+ 	var g := WorkerThreadPool.add_group_task(func(i: int):
+ 		Thread.set_thread_safety_checks_enabled(false)      # ler a posicao dos outros karts (ninguem mexe nelas agora)
+ 		tarefa.call(i), n, NUCLEOS, true)
+diff --git a/pistas/interlagos/scripts/main.gd b/pistas/interlagos/scripts/main.gd
+index 6a626d8..74d7cba 100644
+--- a/pistas/interlagos/scripts/main.gd
++++ b/pistas/interlagos/scripts/main.gd
+@@ -83,10 +83,11 @@ func _ready() -> void:
+ 	camera = CameraKart.new()
+ 	camera.kart = kart
+ 	add_child(camera)
+-	var filme := Filme.new()
+-	filme.camera = camera
+-	filme.kart = kart
+-	add_child(filme)
++	if not OS.has_feature("web"):      # copia a tela inteira a cada quadro: pesado demais no navegador
++		var filme := Filme.new()
++		filme.camera = camera
++		filme.kart = kart
++		add_child(filme)
+ 	hud = Hud.new()
+ 	hud.kart = kart
+ 	hud.pista = pista
+@@ -549,7 +550,9 @@ func _ambiente() -> void:
+ 
+ 
+ func _aplicar_noite() -> void:
+-	var n: bool = config.noite
++	if OS.has_feature("web") and is_node_ready():      # o visual de joguinho e sempre de dia
++		return
++	var n: bool = config.noite and not OS.has_feature("web")
+ 	_ceu.set_shader_parameter("topo", Color(0.015, 0.02, 0.05) if n else Color(0.22, 0.42, 0.72))
+ 	_ceu.set_shader_parameter("horizonte", Color(0.10, 0.08, 0.07) if n else Color(0.72, 0.77, 0.82))   # luz da cidade no horizonte
+ 	_ceu.set_shader_parameter("chao_horizonte", Color(0.05, 0.05, 0.05) if n else Color(0.62, 0.66, 0.70))
+diff --git a/pistas/interlagos/scripts/piloto_ia.gd b/pistas/interlagos/scripts/piloto_ia.gd
+index 4f634eb..efdcff3 100644
+--- a/pistas/interlagos/scripts/piloto_ia.gd
++++ b/pistas/interlagos/scripts/piloto_ia.gd
+@@ -913,7 +913,7 @@ func dirigir(dt: float, t_corrida: float, outros: Array) -> void:
+ # vez (escreve no que todos aprendem), a 2a em varios nucleos. Entre uma decisao e outra o kart segue com os mesmos comandos, na
+ # fisica de sempre (240 Hz)
+ # 60 decisoes por segundo. Validacao de 13/12/2026 (teste Q, 15 karts, 2 corridas): a 240, 6 resgates e 39 s de contato; a 60, 0 e 14 s
+-const A_CADA := 4
++static var A_CADA: int = maxi(1, roundi(Engine.physics_ticks_per_second / 60.0))   # 60 decisoes por segundo em qualquer frequencia
+ static var _passo_n := 0
+ 
+ static func dirigir_todos(ias: Array, dt: float, t_corrida: float, outros: Array) -> void:
+diff --git a/pistas/interlagos/scripts/pista.gd b/pistas/interlagos/scripts/pista.gd
+index dcbc3ea..099ea6c 100644
+--- a/pistas/interlagos/scripts/pista.gd
++++ b/pistas/interlagos/scripts/pista.gd
+@@ -246,12 +246,18 @@ func _terreno() -> void:
+ 		hmax = maxf(hmax, v)
+ 	var e: Dictionary = dados.entorno
+ 	var sh := Shader.new()
+-	sh.code = TERRENO_SHADER
++	var web := OS.has_feature("web")
++	sh.code = load("res://comum/desenho.gd").TERRENO if web else TERRENO_SHADER
+ 	var mat := ShaderMaterial.new()
+ 	mat.shader = sh
+ 	mat.set_shader_parameter("alturas", ImageTexture.create_from_image(img_alt))
+-	mat.set_shader_parameter("foto", load("res://pistas/interlagos/data/" + dados.superficie.piso))
+-	mat.set_shader_parameter("entorno", load("res://pistas/interlagos/data/" + e.arquivo))
++	if web:                                      # sem as fotos aereas: o piso sai do mapa que a fisica le
++		var mapa := Image.create_from_data(_sup_w, _sup_h, false, Image.FORMAT_L8, _sup_b)
++		mapa.generate_mipmaps()
++		mat.set_shader_parameter("mascara", ImageTexture.create_from_image(mapa))
++	else:
++		mat.set_shader_parameter("foto", load("res://pistas/interlagos/data/" + dados.superficie.piso))
++		mat.set_shader_parameter("entorno", load("res://pistas/interlagos/data/" + e.arquivo))
+ 	mat.set_shader_parameter("grao", grao)
+ 	mat.set_shader_parameter("relevo", relevo)
+ 	mat.set_shader_parameter("tamanho", Vector2(_sup.get_width(), _sup.get_height()) * _sup_res)
+@@ -277,7 +283,7 @@ func _terreno() -> void:
+ 	for k in _alt_n:
+ 		borda = minf(borda, minf(minf(_alt[k], _alt[(_alt_n - 1) * _alt_n + k]), minf(_alt[k * _alt_n], _alt[k * _alt_n + _alt_n - 1])))
+ 	var longe := StandardMaterial3D.new()
+-	longe.albedo_color = Color(0.30, 0.33, 0.27)
++	longe.albedo_color = load("res://comum/desenho.gd").GRAMA_LONGE if web else Color(0.30, 0.33, 0.27)
+ 	longe.roughness = 1.0
+ 	var chao := PlaneMesh.new()
+ 	chao.size = Vector2(3000, 3000)
+@@ -294,7 +300,7 @@ func _terreno() -> void:
+ 	manchas.color_ramp = Gradient.new()
+ 	manchas.color_ramp.set_color(0, Color(0.88, 0.88, 0.88))
+ 	_concreto = StandardMaterial3D.new()
+-	_concreto.albedo_texture = manchas
++	_concreto.albedo_texture = null if web else manchas
+ 	_concreto.uv1_triplanar = true
+ 	_concreto.uv1_world_triplanar = true
+ 	_concreto.uv1_scale = Vector3(0.4, 0.4, 0.4)
+@@ -423,11 +429,14 @@ func _cenario() -> void:
+ 	preload("res://comum/arvores.gd").criar(self, lista)
+ 
+ 	var ent: Dictionary = dados.entorno
+-	var img: Image = load("res://pistas/interlagos/data/" + ent.arquivo).get_image()
+-	if img.is_compressed():
+-		img.decompress()
++	var web := OS.has_feature("web")
++	var img: Image = null
++	if not web:                                  # no navegador a foto nao vai no download
++		img = load("res://pistas/interlagos/data/" + ent.arquivo).get_image()
++		if img.is_compressed():
++			img.decompress()
+ 	var sh_parede := Shader.new()
+-	sh_parede.code = FACHADA_SHADER
++	sh_parede.code = load("res://comum/desenho.gd").PREDIO if web else FACHADA_SHADER
+ 	var parede := ShaderMaterial.new()
+ 	parede.shader = sh_parede
+ 	_fachada = parede
+@@ -435,13 +444,17 @@ func _cenario() -> void:
+ 	caixa.material = parede
+ 	var edificios: Array = c.edificios
+ 	var mm_p := _multimesh(caixa, edificios.size(), true)
+-	var px_m: float = img.get_width() / float(ent.tamanho_m)
++	var px_m: float = 0.0 if web else img.get_width() / float(ent.tamanho_m)
++	var cores := [Color(0.80, 0.72, 0.55), Color(0.70, 0.32, 0.22), Color(0.72, 0.74, 0.78), Color(0.35, 0.50, 0.68)]
+ 	for i in edificios.size():
+ 		var q: Array = edificios[i]
+ 		var alt: float = q[5]
+ 		var base := no_chao(Vector3(q[0], 0.0, q[1]), -0.6)
+ 		var b := Basis(Vector3.UP, -deg_to_rad(q[4])) * Basis.from_scale(Vector3(q[2], alt + 0.6, q[3]))
+ 		mm_p.set_instance_transform(i, Transform3D(b, base + Vector3(0, (alt + 0.6) * 0.5, 0)))
++		if web:
++			mm_p.set_instance_color(i, cores[i % cores.size()].srgb_to_linear())
++			continue
+ 		var ix := clampi(int((q[0] - ent.origem[0]) * px_m), 0, img.get_width() - 1)
+ 		var iy := clampi(int((q[1] - ent.origem[1]) * px_m), 0, img.get_height() - 1)
+ 		mm_p.set_instance_color(i, img.get_pixel(ix, iy).lerp(Color(0.80, 0.78, 0.72), 0.35))
+@@ -518,8 +531,9 @@ func _pneus() -> void:
+ 	var toro := TorusMesh.new()
+ 	toro.inner_radius = aro
+ 	toro.outer_radius = r
+-	toro.rings = 24
+-	toro.ring_segments = 10
++	var web := OS.has_feature("web")
++	toro.rings = 10 if web else 24
++	toro.ring_segments = 6 if web else 10
+ 	var mat := StandardMaterial3D.new()
+ 	mat.vertex_color_use_as_albedo = true
+ 	mat.roughness = 0.95
+diff --git a/pistas/interlagos/scripts/retorno.gd b/pistas/interlagos/scripts/retorno.gd
+index 4f21539..6f97a18 100644
+--- a/pistas/interlagos/scripts/retorno.gd
++++ b/pistas/interlagos/scripts/retorno.gd
+@@ -108,6 +108,8 @@ func _process(_dt: float) -> void:
+ # Cada filtro roda o bloco inteiro com variaveis locais: Array por amostra deixava o som
+ # custando ~10% da CPU em GDScript.
+ func gerar(n: int, rpm: float, carga: float, vento: float) -> PackedVector2Array:
++	if n <= 0:                              # buffer de audio cheio
++		return PackedVector2Array()
+ 	var ex := PackedFloat32Array()          # excitacao do escapamento (explosoes)
+ 	var rn := PackedFloat32Array()          # ruido branco
+ 	var soma := PackedFloat32Array()
+diff --git a/pistas/r11/data/borracha_r_r11b.png.import b/pistas/r11/data/borracha_r_r11b.png.import
+index f692dff..8dd0c09 100644
+--- a/pistas/r11/data/borracha_r_r11b.png.import
++++ b/pistas/r11/data/borracha_r_r11b.png.import
+@@ -1,40 +1,3 @@
+ [remap]
+ 
+-importer="texture"
+-type="CompressedTexture2D"
+-uid="uid://b4qd1xbb6yivs"
+-path="res://.godot/imported/borracha_r_r11b.png-ea08a26c403a671ddc20b333add90f28.ctex"
+-metadata={
+-"vram_texture": false
+-}
+-
+-[deps]
+-
+-source_file="res://pistas/r11/data/borracha_r_r11b.png"
+-dest_files=["res://.godot/imported/borracha_r_r11b.png-ea08a26c403a671ddc20b333add90f28.ctex"]
+-
+-[params]
+-
+-compress/mode=0
+-compress/high_quality=false
+-compress/lossy_quality=0.7
+-compress/uastc_level=0
+-compress/rdo_quality_loss=0.0
+-compress/hdr_compression=1
+-compress/normal_map=0
+-compress/channel_pack=0
+-mipmaps/generate=false
+-mipmaps/limit=-1
+-roughness/mode=0
+-roughness/src_normal=""
+-process/channel_remap/red=0
+-process/channel_remap/green=1
+-process/channel_remap/blue=2
+-process/channel_remap/alpha=3
+-process/fix_alpha_border=true
+-process/premult_alpha=false
+-process/normal_map_invert_y=false
+-process/hdr_as_srgb=false
+-process/hdr_clamp_exposure=false
+-process/size_limit=0
+-detect_3d/compress_to=1
++importer="keep"
+diff --git a/pistas/r11/data/superficie_r_r11b.png.import b/pistas/r11/data/superficie_r_r11b.png.import
+index 87eae4e..8dd0c09 100644
+--- a/pistas/r11/data/superficie_r_r11b.png.import
++++ b/pistas/r11/data/superficie_r_r11b.png.import
+@@ -1,40 +1,3 @@
+ [remap]
+ 
+-importer="texture"
+-type="CompressedTexture2D"
+-uid="uid://drfpkqj52j6v"
+-path="res://.godot/imported/superficie_r_r11b.png-edf73cf7cc7cd28a9f876ee3033b1fa8.ctex"
+-metadata={
+-"vram_texture": false
+-}
+-
+-[deps]
+-
+-source_file="res://pistas/r11/data/superficie_r_r11b.png"
+-dest_files=["res://.godot/imported/superficie_r_r11b.png-edf73cf7cc7cd28a9f876ee3033b1fa8.ctex"]
+-
+-[params]
+-
+-compress/mode=0
+-compress/high_quality=false
+-compress/lossy_quality=0.7
+-compress/uastc_level=0
+-compress/rdo_quality_loss=0.0
+-compress/hdr_compression=1
+-compress/normal_map=0
+-compress/channel_pack=0
+-mipmaps/generate=false
+-mipmaps/limit=-1
+-roughness/mode=0
+-roughness/src_normal=""
+-process/channel_remap/red=0
+-process/channel_remap/green=1
+-process/channel_remap/blue=2
+-process/channel_remap/alpha=3
+-process/fix_alpha_border=true
+-process/premult_alpha=false
+-process/normal_map_invert_y=false
+-process/hdr_as_srgb=false
+-process/hdr_clamp_exposure=false
+-process/size_limit=0
+-detect_3d/compress_to=1
++importer="keep"
 diff --git a/pistas/raposo/data/borracha_r2.png.import b/pistas/raposo/data/borracha_r2.png.import
 index b8df73a..8dd0c09 100644
 --- a/pistas/raposo/data/borracha_r2.png.import
@@ -1563,7 +2325,7 @@ index a67d7f9..e6f9cb3 100644
  
  static func dirigir_todos(ias: Array, dt: float, t_corrida: float, outros: Array) -> void:
 diff --git a/pistas/raposo/scripts/pista.gd b/pistas/raposo/scripts/pista.gd
-index 37311a5..9936762 100644
+index 37311a5..1b5f268 100644
 --- a/pistas/raposo/scripts/pista.gd
 +++ b/pistas/raposo/scripts/pista.gd
 @@ -253,6 +253,7 @@ func _chao() -> void:
@@ -1613,8 +2375,244 @@ index 37311a5..9936762 100644
  		mm.set_instance_color(j, cor)
  
  
+@@ -648,13 +661,14 @@ void fragment() {
+ func _chao_aberto() -> void:
+ 	var area := _area()
+ 	var sh := Shader.new()
+-	sh.code = CHAO_ABERTO
++	sh.code = load("res://comum/desenho.gd").CAMPO if OS.has_feature("web") else CHAO_ABERTO
+ 	var mat := ShaderMaterial.new()
+ 	mat.shader = sh
+ 	mat.set_shader_parameter("ruido", _ruido(0.02))
+ 	mat.set_shader_parameter("relevo", _ruido(0.08, true))
+ 	mat.set_shader_parameter("tamanho", area.size)
+-	for par in [["mascara", dados.superficie.arquivo], ["borracha", dados.superficie.borracha], ["entorno", "entorno.jpg"]]:
++	var mapas := [["mascara", dados.superficie.arquivo], ["borracha", dados.superficie.borracha], ["entorno", "entorno.jpg"]]
++	for par in (mapas.slice(0, 1) if OS.has_feature("web") else mapas):      # no navegador o piso so precisa do mapa
+ 		var img := Image.load_from_file(PistaAtual.dados(par[1]))
+ 		img.generate_mipmaps()
+ 		mat.set_shader_parameter(par[0], ImageTexture.create_from_image(img))
+@@ -677,7 +691,7 @@ func _chao_aberto() -> void:
+ 	add_child(mi)
+ 	var longe := PlaneMesh.new()                  # o resto do mundo, ate o horizonte
+ 	longe.size = Vector2(1400, 1400)
+-	longe.material = _mat(Color(0.085, 0.10, 0.05), 1.0)
++	longe.material = _mat(load("res://comum/desenho.gd").GRAMA_LONGE if OS.has_feature("web") else Color(0.085, 0.10, 0.05), 1.0)
+ 	var fundo := MeshInstance3D.new()
+ 	fundo.mesh = longe
+ 	fundo.position = mi.position + Vector3.DOWN * (0.05 - minimo)
+@@ -726,7 +740,7 @@ func _cerca() -> void:
+ 	var poste := _mat(Color(0.22, 0.23, 0.24), 0.6, 0.5)
+ 	var tela := ShaderMaterial.new()
+ 	tela.shader = Shader.new()
+-	tela.shader.code = ALAMBRADO
++	tela.shader.code = ALAMBRADO.replace("cull_disabled;", "cull_disabled, unshaded;") if OS.has_feature("web") else ALAMBRADO
+ 	var t: Array = dados.terreno
+ 	var muros: Array[Transform3D] = []
+ 	var telas: Array[Transform3D] = []
+diff --git a/pistas/raposo/scripts/retorno.gd b/pistas/raposo/scripts/retorno.gd
+index 4f21539..6f97a18 100644
+--- a/pistas/raposo/scripts/retorno.gd
++++ b/pistas/raposo/scripts/retorno.gd
+@@ -108,6 +108,8 @@ func _process(_dt: float) -> void:
+ # Cada filtro roda o bloco inteiro com variaveis locais: Array por amostra deixava o som
+ # custando ~10% da CPU em GDScript.
+ func gerar(n: int, rpm: float, carga: float, vento: float) -> PackedVector2Array:
++	if n <= 0:                              # buffer de audio cheio
++		return PackedVector2Array()
+ 	var ex := PackedFloat32Array()          # excitacao do escapamento (explosoes)
+ 	var rn := PackedFloat32Array()          # ruido branco
+ 	var soma := PackedFloat32Array()
+diff --git a/pistas/santacruz/scripts/corrida.gd b/pistas/santacruz/scripts/corrida.gd
+index dd166b4..d2e46aa 100644
+--- a/pistas/santacruz/scripts/corrida.gd
++++ b/pistas/santacruz/scripts/corrida.gd
+@@ -31,7 +31,7 @@ const GRID := [[-1.5, 0.0], [-6.0, 0.0], [-10.5, 0.0], [-15.0, 0.0], [-19.5, 0.0
+ const ORDEM_GRID := [-1, 2, 2, 1, 1, 1, 0, 0, 0]
+ const AMOSTRA := 0.05            # s entre registros de progresso (para as diferencas em segundos)
+ const LUZES_S := 3.0
+-const IA_A_CADA := 4            # cada bot decide a 60 Hz, em rodizio: com 8 deles a 240 Hz a corrida andava em camera lenta
++static var IA_A_CADA: int = maxi(1, roundi(Engine.physics_ticks_per_second / 60.0))   # cada bot decide a 60 Hz, em rodizio: com 8 deles a 240 Hz a corrida andava em camera lenta
+ 
+ var main                         # scripts/main.gd
+ var estado := ""                 # "" treino livre | "luzes" | "correndo" | "fim"
+diff --git a/pistas/santacruz/scripts/main.gd b/pistas/santacruz/scripts/main.gd
+index 79645d7..041cfb3 100644
+--- a/pistas/santacruz/scripts/main.gd
++++ b/pistas/santacruz/scripts/main.gd
+@@ -62,10 +62,11 @@ func _ready() -> void:
+ 	camera = CameraKart.new()
+ 	camera.kart = kart
+ 	add_child(camera)
+-	var filme := Filme.new()
+-	filme.camera = camera
+-	filme.kart = kart
+-	add_child(filme)
++	if not OS.has_feature("web"):      # copia a tela inteira a cada quadro: pesado demais no navegador
++		var filme := Filme.new()
++		filme.camera = camera
++		filme.kart = kart
++		add_child(filme)
+ 	hud = Hud.new()
+ 	hud.kart = kart
+ 	hud.pista = pista
+@@ -130,7 +131,7 @@ func _physics_process(dt: float) -> void:
+ 	for r in kart.rodas:          # pneu alem do pico deixa borracha no concreto (mais nos grampos)
+ 		if r.contato and r.slip > 1.0:
+ 			pista.marcar(r.ponto, minf(r.slip - 1.0, 1.0) * 0.05)
+-	if crono.em_volta and _ticks % 24 == 0:
++	if crono.em_volta and _ticks % maxi(1, Engine.physics_ticks_per_second / 10) == 0:
+ 		_trilha.append(kart.global_position)
+ 	if crono.em_volta and not _em_volta_ant:
+ 		_trilha.clear()                                  # comecou a primeira volta
+diff --git a/pistas/santacruz/scripts/pista.gd b/pistas/santacruz/scripts/pista.gd
+index 6f531d2..cf4a62d 100644
+--- a/pistas/santacruz/scripts/pista.gd
++++ b/pistas/santacruz/scripts/pista.gd
+@@ -119,10 +119,12 @@ func _piso() -> void:
+ 	_marcas = Image.create(int(PISO_TAM.x * MARCAS_PX_M), int(PISO_TAM.y * MARCAS_PX_M), true, Image.FORMAT_R8)
+ 	_marcas_tex = ImageTexture.create_from_image(_marcas)
+ 	var sh := Shader.new()
+-	sh.code = PISO_SHADER
++	var web := OS.has_feature("web")
++	sh.code = load("res://comum/desenho.gd").TERRACO if web else PISO_SHADER
+ 	var mat := ShaderMaterial.new()
+ 	mat.shader = sh
+-	mat.set_shader_parameter("foto", load("res://pistas/santacruz/data/piso.jpg"))
++	if not web:
++		mat.set_shader_parameter("foto", load("res://pistas/santacruz/data/piso.jpg"))
+ 	mat.set_shader_parameter("marcas", _marcas_tex)
+ 	mat.set_shader_parameter("grao", grao)
+ 	mat.set_shader_parameter("relevo", relevo)
+@@ -228,7 +230,7 @@ func _cidade() -> void:
+ 	add_child(mi)
+ 
+ 	var sh := Shader.new()
+-	sh.code = FACHADA_SHADER
++	sh.code = load("res://comum/desenho.gd").PREDIO if OS.has_feature("web") else FACHADA_SHADER
+ 	var mat := ShaderMaterial.new()
+ 	mat.shader = sh
+ 	var caixa := BoxMesh.new()
+@@ -269,8 +271,10 @@ func _pneus() -> void:
+ 	mat.vertex_color_use_as_albedo = true
+ 	mat.roughness = 0.9
+ 	mat.metallic_specular = 0.2                         # borracha velha: quase sem brilho
+-	var pneu := Pneu._pneu(r, altura_pneu, mat)
+-	var longe := Pneu._pneu(r, altura_pneu, mat, 8, [[0.56, -0.5], [1.0, -0.42], [1.0, 0.42], [0.56, 0.5], [0.56, -0.5]])
++	var web := OS.has_feature("web")            # no navegador os pneus sao os simples (menos triangulos)
++	var simples := [[0.56, -0.5], [1.0, -0.42], [1.0, 0.42], [0.56, 0.5], [0.56, -0.5]]
++	var pneu := Pneu._pneu(r, altura_pneu, mat, 10, simples) if web else Pneu._pneu(r, altura_pneu, mat)
++	var longe := Pneu._pneu(r, altura_pneu, mat, 6 if web else 8, simples)
+ 	var pilhas: Array = dados.pneus
+ 	# em blocos de 16 m: a camera so desenha os da frente, e alem de 28 m vai o pneu simples sem sombra (eram 6 M de
+ 	# triangulos num anel so)
+diff --git a/pistas/santacruz/scripts/retorno.gd b/pistas/santacruz/scripts/retorno.gd
+index d33be05..14708a2 100644
+--- a/pistas/santacruz/scripts/retorno.gd
++++ b/pistas/santacruz/scripts/retorno.gd
+@@ -83,6 +83,8 @@ func _process(_dt: float) -> void:
+ # Cada filtro roda o bloco inteiro com variaveis locais: Array por amostra deixava o som
+ # custando ~10% da CPU em GDScript.
+ func gerar(n: int, rpm: float, carga: float, vento: float) -> PackedVector2Array:
++	if n <= 0:                              # buffer de audio cheio
++		return PackedVector2Array()
+ 	var ex := PackedFloat32Array()          # excitacao do escapamento (explosoes)
+ 	var rn := PackedFloat32Array()          # ruido branco
+ 	var soma := PackedFloat32Array()
+diff --git a/pistas/speedland/data/borracha_r_sl.png.import b/pistas/speedland/data/borracha_r_sl.png.import
+index 3b31f48..8dd0c09 100644
+--- a/pistas/speedland/data/borracha_r_sl.png.import
++++ b/pistas/speedland/data/borracha_r_sl.png.import
+@@ -1,40 +1,3 @@
+ [remap]
+ 
+-importer="texture"
+-type="CompressedTexture2D"
+-uid="uid://b6ude37r1d1mo"
+-path="res://.godot/imported/borracha_r_sl.png-f1d0e5d5e669c7c7afc8165a4bee5823.ctex"
+-metadata={
+-"vram_texture": false
+-}
+-
+-[deps]
+-
+-source_file="res://pistas/speedland/data/borracha_r_sl.png"
+-dest_files=["res://.godot/imported/borracha_r_sl.png-f1d0e5d5e669c7c7afc8165a4bee5823.ctex"]
+-
+-[params]
+-
+-compress/mode=0
+-compress/high_quality=false
+-compress/lossy_quality=0.7
+-compress/uastc_level=0
+-compress/rdo_quality_loss=0.0
+-compress/hdr_compression=1
+-compress/normal_map=0
+-compress/channel_pack=0
+-mipmaps/generate=false
+-mipmaps/limit=-1
+-roughness/mode=0
+-roughness/src_normal=""
+-process/channel_remap/red=0
+-process/channel_remap/green=1
+-process/channel_remap/blue=2
+-process/channel_remap/alpha=3
+-process/fix_alpha_border=true
+-process/premult_alpha=false
+-process/normal_map_invert_y=false
+-process/hdr_as_srgb=false
+-process/hdr_clamp_exposure=false
+-process/size_limit=0
+-detect_3d/compress_to=1
++importer="keep"
+diff --git a/pistas/speedland/data/superficie_r_sl.png.import b/pistas/speedland/data/superficie_r_sl.png.import
+index caaf0de..8dd0c09 100644
+--- a/pistas/speedland/data/superficie_r_sl.png.import
++++ b/pistas/speedland/data/superficie_r_sl.png.import
+@@ -1,40 +1,3 @@
+ [remap]
+ 
+-importer="texture"
+-type="CompressedTexture2D"
+-uid="uid://d0rveubrjcgo"
+-path="res://.godot/imported/superficie_r_sl.png-ac0cbd25331e00847e2feb57b4c60698.ctex"
+-metadata={
+-"vram_texture": false
+-}
+-
+-[deps]
+-
+-source_file="res://pistas/speedland/data/superficie_r_sl.png"
+-dest_files=["res://.godot/imported/superficie_r_sl.png-ac0cbd25331e00847e2feb57b4c60698.ctex"]
+-
+-[params]
+-
+-compress/mode=0
+-compress/high_quality=false
+-compress/lossy_quality=0.7
+-compress/uastc_level=0
+-compress/rdo_quality_loss=0.0
+-compress/hdr_compression=1
+-compress/normal_map=0
+-compress/channel_pack=0
+-mipmaps/generate=false
+-mipmaps/limit=-1
+-roughness/mode=0
+-roughness/src_normal=""
+-process/channel_remap/red=0
+-process/channel_remap/green=1
+-process/channel_remap/blue=2
+-process/channel_remap/alpha=3
+-process/fix_alpha_border=true
+-process/premult_alpha=false
+-process/normal_map_invert_y=false
+-process/hdr_as_srgb=false
+-process/hdr_clamp_exposure=false
+-process/size_limit=0
+-detect_3d/compress_to=1
++importer="keep"
 diff --git a/project.godot b/project.godot
-index 6cdf498..2996a2a 100644
+index 6cdf498..692aab4 100644
 --- a/project.godot
 +++ b/project.godot
 @@ -2,14 +2,19 @@ config_version=5
@@ -1622,13 +2620,12 @@ index 6cdf498..2996a2a 100644
  [application]
  
 -config/name="Kart dos Mallucos"
--run/main_scene="res://hub/hub.tscn"
 +config/name="Lacalle Kart"
 +config/icon="res://web/icone.png"
 +boot_splash/image="res://web/abertura.png"
 +boot_splash/bg_color=Color(0.063, 0.078, 0.094, 1)
 +boot_splash/fullsize=false
-+run/main_scene="res://pistas/raposo/scenes/main.tscn"
+ run/main_scene="res://hub/hub.tscn"
  config/features=PackedStringArray("4.7", "Forward Plus")
  
  [autoload]
