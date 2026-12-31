@@ -11,7 +11,8 @@ pneus simples, com o kart "Gokart" e o piloto "race driver" no lugar dos modelos
 
 `?pista=interlagos` (ou `raposo`, `santacruz`, `granja`, `speedland`, `r11`) no fim do link abre direto na pista.
 
-A raiz deste repositório é o jogo já exportado (Godot 4.7.2), pronto para hospedagem estática com HTTPS.
+A raiz deste repositório é o jogo já exportado (Godot 4.7.2), pronto para qualquer hospedagem estática com HTTPS:
+não usa threads, então não precisa de cabeçalhos especiais no servidor. Em aparelho lento o som pode picotar.
 
 Está lento? Abra o link com `?teste` no fim, espere cerca de um minuto e meio e tire um print da tabela: ela mostra
 quantos quadros por segundo o seu aparelho faz com cada parte do cenário ligada ou desligada.
@@ -21,7 +22,8 @@ quantos quadros por segundo o seu aparelho faz com cada parte do cenário ligada
 As mudanças feitas sobre o jogo estão em `fontes/`. Numa cópia do projeto original:
 
 1. `git apply celular.patch` e reimporte o projeto.
-2. Exporte o preset "Web" como `index.html` e o preset "PC" como pacote `desktop.pck`, na mesma pasta.
-3. `python pos_export.py <essa pasta>`: faz a página escolher o pacote certo e atualizar o que o navegador guardou.
+2. Exporte o preset "Web" como `index.html` e o preset "PC" como pacote `desktop.pck`, na mesma pasta, vazia.
+3. `python pos_export.py <essa pasta>`: dá nomes novos aos arquivos da versão, faz a página escolher o pacote certo
+   e atualizar o que o navegador guardou. Ao publicar, apague os arquivos `jogo-*` da versão anterior.
 
 Créditos dos modelos 3D: "Gokart" por AwEsZ e "race driver" por BELAZ (Sketchfab, CC BY 4.0).

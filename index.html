@@ -93,8 +93,9 @@ body {
 		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
 <link rel="manifest" href="index.manifest.json">
-<script>if(self.crossOriginIsolated){sessionStorage.removeItem('coi')}else if('serviceWorker' in navigator){navigator.serviceWorker.register('index.service.worker.js').then(()=>navigator.serviceWorker.ready).then(()=>{const n=+sessionStorage.getItem('coi')||0;if(n<2){sessionStorage.setItem('coi',n+1);location.reload()}})}</script>
-	</head>
+
+	<script>navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});</script>
+</head>
 	<body>
 		<canvas id="canvas">
 			Your browser does not support the canvas tag.
@@ -110,13 +111,13 @@ body {
 			<div id="status-notice"></div>
 		</div>
 
-		<script src="index.js"></script>
+		<script src="jogo-ef38a4334e.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":8928488,"index.wasm":38820072},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"serviceWorker":"index.service.worker.js"};
-const GODOT_THREADS_ENABLED = true;
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"jogo-ef38a4334e","experimentalVK":false,"fileSizes":{"jogo-ef38a4334e.pck":8928904,"jogo-ef38a4334e.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"serviceWorker":"index.service.worker.js"};
+const GODOT_THREADS_ENABLED = false;
 if ((() => { const g = document.createElement('canvas').getContext('webgl2'); return !!(g && g.getExtension('WEBGL_compressed_texture_s3tc')); })()) {
-	GODOT_CONFIG.mainPack = 'desktop.pck';
-	GODOT_CONFIG.fileSizes = { 'desktop.pck': 8928488, 'index.wasm': 38820072 };
+	GODOT_CONFIG.mainPack = 'jogo-ef38a4334e-pc.pck';
+	GODOT_CONFIG.fileSizes = { 'jogo-ef38a4334e-pc.pck': 8928904, 'jogo-ef38a4334e.wasm': 39514754 };
 }
 const engine = new Engine(GODOT_CONFIG);
 

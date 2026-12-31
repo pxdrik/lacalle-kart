@@ -1,23 +1,54 @@
-# Rodar depois de exportar os dois presets na mesma pasta:
+# Rodar depois de exportar os dois presets numa pasta VAZIA:
 #   godot --headless --export-release Web <pasta>/index.html
 #   godot --headless --export-pack PC <pasta>/desktop.pck
 #   python pos_export.py <pasta>
-import os, re, sys
+import hashlib, os, sys
 d = sys.argv[1]
-def trocar(arq, velho, novo):
-    c = os.path.join(d, arq); s = open(c, encoding='utf-8').read()
-    assert velho in s, (arq, velho)
-    open(c, 'w', encoding='utf-8').write(s.replace(velho, novo, 1))
-# 1) PC (placa que le textura S3TC) baixa desktop.pck; celular baixa index.pck
-pc, wasm = os.path.getsize(os.path.join(d, 'desktop.pck')), os.path.getsize(os.path.join(d, 'index.wasm'))
+def ler(arq): return open(os.path.join(d, arq), encoding='utf-8').read()
+def gravar(arq, s): open(os.path.join(d, arq), 'w', encoding='utf-8').write(s)
+def trocar(s, velho, novo):
+    assert velho in s, velho
+    return s.replace(velho, novo)
+
+# 1) cada versao tem os seus nomes de arquivo: sem isso o navegador mistura o motor antigo, que guardou, com o jogo
+#    novo, e a tela de carregamento nunca termina
+h = hashlib.sha1()
+for arq in ['index.js', 'index.wasm', 'index.pck', 'desktop.pck']:
+    h.update(open(os.path.join(d, arq), 'rb').read())
+n = 'jogo-' + h.hexdigest()[:10]
+nomes = {'index.js': n + '.js', 'index.wasm': n + '.wasm', 'index.pck': n + '.pck', 'desktop.pck': n + '-pc.pck',
+         'index.audio.worklet.js': n + '.audio.worklet.js',
+         'index.audio.position.worklet.js': n + '.audio.position.worklet.js'}
+for velho, novo in nomes.items():
+    os.replace(os.path.join(d, velho), os.path.join(d, novo))
+
+pagina = ler('index.html')
+pagina = trocar(pagina, '<script src="index.js">', f'<script src="{n}.js">')
+pagina = trocar(pagina, '"executable":"index"', f'"executable":"{n}"')
+pagina = trocar(pagina, '"index.pck":', f'"{n}.pck":')
+pagina = trocar(pagina, '"index.wasm":', f'"{n}.wasm":')
+# 2) PC (placa que le textura S3TC) baixa o pacote "-pc"; celular baixa o outro
+pc, wasm = os.path.getsize(os.path.join(d, n + '-pc.pck')), os.path.getsize(os.path.join(d, n + '.wasm'))
 escolha = ("if ((() => { const g = document.createElement('canvas').getContext('webgl2'); "
            "return !!(g && g.getExtension('WEBGL_compressed_texture_s3tc')); })()) {\n"
-           "\tGODOT_CONFIG.mainPack = 'desktop.pck';\n"
-           f"\tGODOT_CONFIG.fileSizes = {{ 'desktop.pck': {pc}, 'index.wasm': {wasm} }};\n}}\n")
-trocar('index.html', 'const engine = new Engine(GODOT_CONFIG);', escolha + 'const engine = new Engine(GODOT_CONFIG);')
-# 2) versao nova vale na hora (sem isso o navegador segue servindo a antiga que guardou)
-sw = 'index.service.worker.js'
-trocar(sw, "self.addEventListener('install', (event) => {\n", "self.addEventListener('install', (event) => {\n\tself.skipWaiting();\n")
-trocar(sw, "self.addEventListener('activate', (event) => {\n", "self.addEventListener('activate', (event) => {\n\tevent.waitUntil(self.clients.claim());\n")
-trocar(sw, 'const CACHEABLE_FILES = ["index.wasm","index.pck"];', 'const CACHEABLE_FILES = ["index.wasm","index.pck","desktop.pck"];')
-print('ok')
+           f"\tGODOT_CONFIG.mainPack = '{n}-pc.pck';\n"
+           f"\tGODOT_CONFIG.fileSizes = {{ '{n}-pc.pck': {pc}, '{n}.wasm': {wasm} }};\n}}\n")
+pagina = trocar(pagina, 'const engine = new Engine(GODOT_CONFIG);', escolha + 'const engine = new Engine(GODOT_CONFIG);')
+# quem abriu a versao anterior ainda tem o service worker dela: pede a troca ja
+pagina = trocar(pagina, '</head>', "<script>navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});</script>\n</head>")
+gravar('index.html', pagina)
+
+# 3) service worker: versao nova vale na hora e busca tudo no servidor, nao no que o navegador guardou
+arq = 'index.service.worker.js'
+sw = ler(arq)
+for velho in ['index.js', 'index.audio.worklet.js', 'index.audio.position.worklet.js']:
+    sw = trocar(sw, f'"{velho}"', f'"{nomes[velho]}"')
+sw = trocar(sw, 'const CACHEABLE_FILES = ["index.wasm","index.pck"];',
+            f'const CACHEABLE_FILES = ["{n}.wasm","{n}.pck","{n}-pc.pck"];')
+sw = trocar(sw, "self.addEventListener('install', (event) => {\n", "self.addEventListener('install', (event) => {\n\tself.skipWaiting();\n")
+sw = trocar(sw, "self.addEventListener('activate', (event) => {\n", "self.addEventListener('activate', (event) => {\n\tevent.waitUntil(self.clients.claim());\n")
+sw = trocar(sw, 'cache.addAll(CACHED_FILES)', "cache.addAll(CACHED_FILES.map((f) => new Request(f, { cache: 'reload' })))")
+sw = trocar(sw, 'self.registration.navigationPreload.enable()', 'self.registration.navigationPreload.disable()')
+sw = trocar(sw, 'response = await self.fetch(event.request);', "response = await self.fetch(event.request, { cache: 'no-cache' });")
+gravar(arq, sw)
+print('ok', n)

@@ -783,7 +783,7 @@ index 0000000..dba0995
 +		_n += 1
 diff --git a/export_presets.cfg b/export_presets.cfg
 new file mode 100644
-index 0000000..f5d8336
+index 0000000..2bbfd01
 --- /dev/null
 +++ b/export_presets.cfg
 @@ -0,0 +1,45 @@
@@ -797,14 +797,14 @@ index 0000000..f5d8336
 +export_path=""
 +
 +[preset.0.options]
-+variant/thread_support=true
++variant/thread_support=false
 +vram_texture_compression/for_desktop=false
 +vram_texture_compression/for_mobile=true
 +html/canvas_resize_policy=2
-+html/head_include="<script>if(self.crossOriginIsolated){sessionStorage.removeItem('coi')}else if('serviceWorker' in navigator){navigator.serviceWorker.register('index.service.worker.js').then(()=>navigator.serviceWorker.ready).then(()=>{const n=+sessionStorage.getItem('coi')||0;if(n<2){sessionStorage.setItem('coi',n+1);location.reload()}})}</script>"
++html/head_include=""
 +html/focus_canvas_on_start=true
 +progressive_web_app/enabled=true
-+progressive_web_app/ensure_cross_origin_isolation_headers=true
++progressive_web_app/ensure_cross_origin_isolation_headers=false
 +progressive_web_app/orientation=1
 +progressive_web_app/icon_144x144="res://web/icone.png"
 +progressive_web_app/icon_180x180="res://web/icone.png"
@@ -820,14 +820,14 @@ index 0000000..f5d8336
 +export_path=""
 +
 +[preset.1.options]
-+variant/thread_support=true
++variant/thread_support=false
 +vram_texture_compression/for_desktop=true
 +vram_texture_compression/for_mobile=false
 +html/canvas_resize_policy=2
-+html/head_include="<script>if(self.crossOriginIsolated){sessionStorage.removeItem('coi')}else if('serviceWorker' in navigator){navigator.serviceWorker.register('index.service.worker.js').then(()=>navigator.serviceWorker.ready).then(()=>{const n=+sessionStorage.getItem('coi')||0;if(n<2){sessionStorage.setItem('coi',n+1);location.reload()}})}</script>"
++html/head_include=""
 +html/focus_canvas_on_start=true
 +progressive_web_app/enabled=true
-+progressive_web_app/ensure_cross_origin_isolation_headers=true
++progressive_web_app/ensure_cross_origin_isolation_headers=false
 +progressive_web_app/orientation=1
 +progressive_web_app/icon_144x144="res://web/icone.png"
 +progressive_web_app/icon_180x180="res://web/icone.png"
@@ -2057,10 +2057,59 @@ index dcbc3ea..099ea6c 100644
  	mat.vertex_color_use_as_albedo = true
  	mat.roughness = 0.95
 diff --git a/pistas/interlagos/scripts/retorno.gd b/pistas/interlagos/scripts/retorno.gd
-index 4f21539..6f97a18 100644
+index 4f21539..b52d9c3 100644
 --- a/pistas/interlagos/scripts/retorno.gd
 +++ b/pistas/interlagos/scripts/retorno.gd
-@@ -108,6 +108,8 @@ func _process(_dt: float) -> void:
+@@ -48,15 +48,16 @@ func _ready() -> void:
+ 	process_mode = Node.PROCESS_MODE_ALWAYS
+ 	var gen := AudioStreamGenerator.new()
+ 	gen.mix_rate = TAXA
+-	gen.buffer_length = 0.12
++	gen.buffer_length = 0.25 if OS.has_feature("web") else 0.12     # no navegador a folga e maior
+ 	_player = AudioStreamPlayer.new()
+ 	_player.stream = gen
+ 	_player.volume_db = -4.0
+ 	add_child(_player)
+ 	_player.play()
+ 	_play = _player.get_stream_playback()
+-	_linha_som = Thread.new()
+-	_linha_som.start(_sintetizar)
++	if not OS.has_feature("nothreads"):      # no navegador sem threads o som e gerado em _process
++		_linha_som = Thread.new()
++		_linha_som.start(_sintetizar)
+ 
+ 
+ func _exit_tree() -> void:
+@@ -67,12 +68,16 @@ func _exit_tree() -> void:
+ 
+ func _sintetizar() -> void:
+ 	while not _sair:
+-		var n := _play.get_frames_available() if _tocar else 0
+-		if n > 0:
+-			_play.push_buffer(gerar(n, _rpm_alvo, _carga, _vento_alvo))
++		_encher()
+ 		OS.delay_msec(10)                      # ~220 amostras por bloco; o buffer guarda 120 ms
+ 
+ 
++func _encher() -> void:
++	var n := _play.get_frames_available() if _tocar else 0
++	if n > 0:
++		_play.push_buffer(gerar(n, _rpm_alvo, _carga, _vento_alvo))
++
++
+ func _process(_dt: float) -> void:
+ 	var pausado := get_tree().paused
+ 	_player.stream_paused = pausado
+@@ -91,6 +96,8 @@ func _process(_dt: float) -> void:
+ 	_carga = t.acelerador
+ 	_vento_alvo = minf(v / 20.0, 1.2) ** 2
+ 	_tocar = not pausado
++	if _linha_som == null:
++		_encher()
+ 
+ 	# vibracao: fraca (motor e pneu chegando no limite), forte (deslizando, travado, batida)
+ 	var juntas := Input.get_connected_joypads()
+@@ -108,6 +115,8 @@ func _process(_dt: float) -> void:
  # Cada filtro roda o bloco inteiro com variaveis locais: Array por amostra deixava o som
  # custando ~10% da CPU em GDScript.
  func gerar(n: int, rpm: float, carga: float, vento: float) -> PackedVector2Array:
@@ -2411,10 +2460,59 @@ index 37311a5..1b5f268 100644
  	var muros: Array[Transform3D] = []
  	var telas: Array[Transform3D] = []
 diff --git a/pistas/raposo/scripts/retorno.gd b/pistas/raposo/scripts/retorno.gd
-index 4f21539..6f97a18 100644
+index 4f21539..b52d9c3 100644
 --- a/pistas/raposo/scripts/retorno.gd
 +++ b/pistas/raposo/scripts/retorno.gd
-@@ -108,6 +108,8 @@ func _process(_dt: float) -> void:
+@@ -48,15 +48,16 @@ func _ready() -> void:
+ 	process_mode = Node.PROCESS_MODE_ALWAYS
+ 	var gen := AudioStreamGenerator.new()
+ 	gen.mix_rate = TAXA
+-	gen.buffer_length = 0.12
++	gen.buffer_length = 0.25 if OS.has_feature("web") else 0.12     # no navegador a folga e maior
+ 	_player = AudioStreamPlayer.new()
+ 	_player.stream = gen
+ 	_player.volume_db = -4.0
+ 	add_child(_player)
+ 	_player.play()
+ 	_play = _player.get_stream_playback()
+-	_linha_som = Thread.new()
+-	_linha_som.start(_sintetizar)
++	if not OS.has_feature("nothreads"):      # no navegador sem threads o som e gerado em _process
++		_linha_som = Thread.new()
++		_linha_som.start(_sintetizar)
+ 
+ 
+ func _exit_tree() -> void:
+@@ -67,12 +68,16 @@ func _exit_tree() -> void:
+ 
+ func _sintetizar() -> void:
+ 	while not _sair:
+-		var n := _play.get_frames_available() if _tocar else 0
+-		if n > 0:
+-			_play.push_buffer(gerar(n, _rpm_alvo, _carga, _vento_alvo))
++		_encher()
+ 		OS.delay_msec(10)                      # ~220 amostras por bloco; o buffer guarda 120 ms
+ 
+ 
++func _encher() -> void:
++	var n := _play.get_frames_available() if _tocar else 0
++	if n > 0:
++		_play.push_buffer(gerar(n, _rpm_alvo, _carga, _vento_alvo))
++
++
+ func _process(_dt: float) -> void:
+ 	var pausado := get_tree().paused
+ 	_player.stream_paused = pausado
+@@ -91,6 +96,8 @@ func _process(_dt: float) -> void:
+ 	_carga = t.acelerador
+ 	_vento_alvo = minf(v / 20.0, 1.2) ** 2
+ 	_tocar = not pausado
++	if _linha_som == null:
++		_encher()
+ 
+ 	# vibracao: fraca (motor e pneu chegando no limite), forte (deslizando, travado, batida)
+ 	var juntas := Input.get_connected_joypads()
+@@ -108,6 +115,8 @@ func _process(_dt: float) -> void:
  # Cada filtro roda o bloco inteiro com variaveis locais: Array por amostra deixava o som
  # custando ~10% da CPU em GDScript.
  func gerar(n: int, rpm: float, carga: float, vento: float) -> PackedVector2Array:
@@ -2507,9 +2605,18 @@ index 6f531d2..cf4a62d 100644
  	# em blocos de 16 m: a camera so desenha os da frente, e alem de 28 m vai o pneu simples sem sombra (eram 6 M de
  	# triangulos num anel so)
 diff --git a/pistas/santacruz/scripts/retorno.gd b/pistas/santacruz/scripts/retorno.gd
-index d33be05..14708a2 100644
+index d33be05..faf6de0 100644
 --- a/pistas/santacruz/scripts/retorno.gd
 +++ b/pistas/santacruz/scripts/retorno.gd
+@@ -40,7 +40,7 @@ func _ready() -> void:
+ 	process_mode = Node.PROCESS_MODE_ALWAYS
+ 	var gen := AudioStreamGenerator.new()
+ 	gen.mix_rate = TAXA
+-	gen.buffer_length = 0.12
++	gen.buffer_length = 0.25 if OS.has_feature("web") else 0.12
+ 	_player = AudioStreamPlayer.new()
+ 	_player.stream = gen
+ 	_player.volume_db = -4.0
 @@ -83,6 +83,8 @@ func _process(_dt: float) -> void:
  # Cada filtro roda o bloco inteiro com variaveis locais: Array por amostra deixava o som
  # custando ~10% da CPU em GDScript.
@@ -2612,7 +2719,7 @@ index caaf0de..8dd0c09 100644
 -detect_3d/compress_to=1
 +importer="keep"
 diff --git a/project.godot b/project.godot
-index 6cdf498..692aab4 100644
+index 6cdf498..7dccf28 100644
 --- a/project.godot
 +++ b/project.godot
 @@ -2,14 +2,19 @@ config_version=5
@@ -2637,7 +2744,7 @@ index 6cdf498..692aab4 100644
  
  [display]
  
-@@ -23,9 +28,15 @@ window/vsync/vsync_mode=2
+@@ -23,9 +28,16 @@ window/vsync/vsync_mode=2
  [physics]
  
  common/physics_ticks_per_second=240
@@ -2653,6 +2760,7 @@ index 6cdf498..692aab4 100644
 +[audio]
 +
 +general/default_playback_type.web=0
++driver/output_latency.web=150
 diff --git a/web/abertura.png b/web/abertura.png
 new file mode 100644
 index 0000000000000000000000000000000000000000..d3f6758a9c21f706458020d8966c3da836120f09
