@@ -1,3 +1,143 @@
+diff --git a/comum/kart_visual.gd b/comum/kart_visual.gd
+index 1b82c67..7577e4a 100644
+--- a/comum/kart_visual.gd
++++ b/comum/kart_visual.gd
+@@ -35,6 +35,7 @@ var olhos := Vector3(0.0, 0.88, 0.10)   # camera do piloto, com a abertura (grau
+ var vista := Vector2(74.0, 1.25)
+ var _eixo := Vector3.ZERO           # coluna do volante (so nos modelos do video)
+ var _pilotos: Array[MeshInstance3D] = []
++var _degrau_bracos := 0.0
+ var _formas := {}
+ 
+ 
+@@ -979,7 +980,14 @@ func atualizar(kart, dt: float) -> void:
+ 			_esterco_bracos = kart.angulo_esterco
+ 			var ang: float = -kart.angulo_esterco * RELACAO_VOLANTE  # o eixo aponta para o piloto: direita e negativo
+ 			_volante.basis = Basis(_eixo, ang)
+-			_posar(rad_to_deg(ang))
++			if not OS.has_feature("web"):
++				_posar(rad_to_deg(ang))
++			elif kart.get("e_voce") == true:
++				# no navegador cada mudanca refaz a malha do piloto e custa caro: so o seu, de 15 em 15 graus
++				var degrau := snappedf(rad_to_deg(ang), 15.0)
++				if degrau != _degrau_bracos:
++					_degrau_bracos = degrau
++					_posar(degrau)
+ 		return
+ 	_volante.rotation.y = -kart.angulo_esterco * RELACAO_VOLANTE     # o eixo aponta para o piloto: direita e negativo
+ 	if _esq != null:
+diff --git a/comum/teste_web.gd b/comum/teste_web.gd
+new file mode 100644
+index 0000000..56ffde7
+--- /dev/null
++++ b/comum/teste_web.gd
+@@ -0,0 +1,106 @@
++extends CanvasLayer
++## Com ?teste no endereco: larga a corrida, congela a cena no grid e mede os quadros por segundo tirando uma coisa
++## de cada vez. No fim mostra a tabela (e so mandar o print).
++
++const AQUECE_MS := 1500
++const MEDE_MS := 4000
++
++var _rotulo := Label.new()
++var _fundo := ColorRect.new()
++var _linhas: Array[String] = []
++var _main: Node
++
++
++func _ready() -> void:
++	layer = 50
++	process_mode = Node.PROCESS_MODE_ALWAYS
++	_fundo.color = Color(0, 0, 0, 0.8)
++	_fundo.mouse_filter = Control.MOUSE_FILTER_IGNORE
++	add_child(_fundo)
++	_rotulo.add_theme_font_size_override("font_size", 24)
++	_fundo.add_child(_rotulo)
++	_rodar()
++
++
++func _mostrar(texto: String) -> void:
++	_rotulo.text = texto
++	var tela := get_viewport().get_visible_rect().size
++	_fundo.size = _rotulo.get_minimum_size() + Vector2(32, 24)
++	_fundo.position = Vector2((tela.x - _fundo.size.x) * 0.5, tela.y * 0.2)
++	_rotulo.position = Vector2(16, 12)
++
++
++func _espera(ms: int) -> void:
++	var fim := Time.get_ticks_msec() + ms
++	while Time.get_ticks_msec() < fim:
++		await get_tree().process_frame
++
++
++func _medir(nome: String) -> void:
++	_mostrar("Testando (%d de 13), nao mexa e deixe esta aba na frente:\n%s" % [_linhas.size() + 1, nome])
++	await _espera(AQUECE_MS)
++	_fundo.visible = false
++	var q := Engine.get_frames_drawn()
++	var t := Time.get_ticks_msec()
++	await _espera(MEDE_MS)
++	var fps := (Engine.get_frames_drawn() - q) * 1000.0 / (Time.get_ticks_msec() - t)
++	_fundo.visible = true
++	_linhas.append("%5.1f fps   %s" % [fps, nome])
++	print("TESTE ", _linhas[-1])
++
++
++# esconde os nos, mede e devolve como estavam
++func _sem(nome: String, nos: Array) -> void:
++	var antes := nos.map(func(n): return n.visible)
++	for n in nos:
++		n.visible = false
++	await _medir(nome)
++	for i in nos.size():
++		nos[i].visible = antes[i]
++
++
++func _rodar() -> void:
++	while get_tree().current_scene == null or not "corrida" in get_tree().current_scene or get_tree().current_scene.corrida == null:
++		await get_tree().process_frame
++	_main = get_tree().current_scene
++	_mostrar("Preparando o teste...")
++	await _espera(5000)
++	var v := get_viewport()
++	await _medir("so o seu kart, parado")
++	_main.corrida.iniciar()
++	await _espera(1500)
++	get_tree().paused = true
++	await _medir("largada com os 9, tudo ligado")
++	v.disable_3d = true
++	await _medir("sem desenhar o 3D")
++	v.disable_3d = false
++	var escala := v.scaling_3d_scale
++	var web: Node = get_parent()
++	web.set_process(false)                      # para a resolucao nao se ajustar sozinha no meio do teste
++	v.scaling_3d_scale = 0.25
++	await _medir("3D com um quarto da resolucao")
++	v.scaling_3d_scale = escala
++	var visuais: Array = _main.corrida._todos().map(func(c): return c.kart.visual)
++	var rivais := visuais.filter(func(x): return x != _main.kart.visual)
++	await _sem("sem os outros 8 karts", rivais)
++	await _sem("sem nenhum kart", visuais)
++	await _sem("sem os pneus", get_tree().get_nodes_in_group("pneus"))
++	await _sem("sem o chao", get_tree().get_nodes_in_group("chao"))
++	var cam: Camera3D = v.get_camera_3d()
++	var mascara := cam.cull_mask
++	cam.cull_mask = mascara & ~4
++	await _medir("sem o teto")
++	cam.cull_mask = mascara
++	await _sem("sem textos 3D", _main.find_children("*", "Label3D", true, false))
++	await _sem("sem o painel 2D", _main.find_children("*", "CanvasLayer", true, false) + [get_node("/root/Toque")])
++	v.debug_draw = Viewport.DEBUG_DRAW_UNSHADED
++	await _medir("sem iluminacao")
++	v.debug_draw = Viewport.DEBUG_DRAW_DISABLED
++	get_tree().paused = false
++	await _medir("corrida andando, tudo ligado")
++	web.set_process(true)
++	var tela := DisplayServer.window_get_size()
++	var placa := str(JavaScriptBridge.eval("(()=>{const g=document.createElement('canvas').getContext('webgl2');const d=g&&g.getExtension('WEBGL_debug_renderer_info');return d?g.getParameter(d.UNMASKED_RENDERER_WEBGL):''})()"))
++	_mostrar("TIRE UM PRINT DESTA TELA\n\n%s\n\ntela %d x %d, 3D em %d%%, %d nucleos\n%s" % ["\n".join(_linhas), tela.x, tela.y,
++		roundi(v.scaling_3d_scale * 100.0), OS.get_processor_count(), placa.left(70)])
++	print("TESTE FIM")
 diff --git a/comum/toque.gd b/comum/toque.gd
 new file mode 100644
 index 0000000..12b8621
@@ -145,10 +285,10 @@ index 0000000..12b8621
 +	_tela.draw_circle(centro + Vector2(_dir * meia, 0), t.y * 0.07, Color(1, 1, 1, 0.45))
 diff --git a/comum/web_leve.gd b/comum/web_leve.gd
 new file mode 100644
-index 0000000..2476561
+index 0000000..2ba0e8f
 --- /dev/null
 +++ b/comum/web_leve.gd
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,123 @@
 +extends Node
 +## So no navegador: deixa o desenho mais leve. Fisica, IA e o jogo instalado nao mudam.
 +## ?medir=nome,nome no endereco liga so os cortes citados e escreve o fps no console (para comparar).
@@ -186,6 +326,8 @@ index 0000000..2476561
 +		fim.process_physics_priority = 1000
 +		add_child(fim)
 +	get_tree().node_added.connect(_no_novo)
++	if str(JavaScriptBridge.eval("location.search")).contains("teste"):
++		add_child(load("res://comum/teste_web.gd").new())
 +	if "lod" in _ligados:
 +		get_viewport().mesh_lod_threshold = 4.0       # karts e pilotos distantes usam malhas com menos triangulos
 +	if "msaa" in _ligados:
@@ -7236,6 +7378,26 @@ index 8db2274..d24b3d9 100644
  	var g := WorkerThreadPool.add_group_task(func(i: int):
  		Thread.set_thread_safety_checks_enabled(false)      # ler a posicao dos outros karts (ninguem mexe nelas agora)
  		tarefa.call(i), n, NUCLEOS, true)
+diff --git a/pistas/raposo/scripts/main.gd b/pistas/raposo/scripts/main.gd
+index 6fbd5a8..e8c4af7 100644
+--- a/pistas/raposo/scripts/main.gd
++++ b/pistas/raposo/scripts/main.gd
+@@ -88,10 +88,11 @@ func _ready() -> void:
+ 	camera = CameraKart.new()
+ 	camera.kart = kart
+ 	add_child(camera)
+-	var filme := Filme.new()
+-	filme.camera = camera
+-	filme.kart = kart
+-	add_child(filme)
++	if not OS.has_feature("web"):      # copia a tela inteira a cada quadro: pesado demais no navegador
++		var filme := Filme.new()
++		filme.camera = camera
++		filme.kart = kart
++		add_child(filme)
+ 	hud = Hud.new()
+ 	hud.kart = kart
+ 	hud.pista = pista
 diff --git a/pistas/raposo/scripts/piloto_ia.gd b/pistas/raposo/scripts/piloto_ia.gd
 index a67d7f9..e6f9cb3 100644
 --- a/pistas/raposo/scripts/piloto_ia.gd
@@ -7250,10 +7412,18 @@ index a67d7f9..e6f9cb3 100644
  
  static func dirigir_todos(ias: Array, dt: float, t_corrida: float, outros: Array) -> void:
 diff --git a/pistas/raposo/scripts/pista.gd b/pistas/raposo/scripts/pista.gd
-index 37311a5..9917ee1 100644
+index 37311a5..6f9f4ed 100644
 --- a/pistas/raposo/scripts/pista.gd
 +++ b/pistas/raposo/scripts/pista.gd
-@@ -298,6 +298,12 @@ func _pneus() -> void:
+@@ -253,6 +253,7 @@ func _chao() -> void:
+ 	p.size = area.size
+ 	p.material = mat
+ 	var mi := MeshInstance3D.new()
++	mi.add_to_group("chao")
+ 	mi.mesh = p
+ 	mi.position = Vector3(area.get_center().x, 0.0, area.get_center().y)
+ 	add_child(mi)
+@@ -298,6 +299,12 @@ func _pneus() -> void:
  	var alt := 0.19
  	var pneu := _pneu(r, alt, mat)
  	var longe := _pneu(r, alt, mat, 8, [[0.56, -0.5], [1.0, -0.42], [1.0, 0.42], [0.56, 0.5], [0.56, -0.5]])
@@ -7266,9 +7436,11 @@ index 37311a5..9917ee1 100644
  	var pilhas: Array = []                                   # [x, z, cor]
  	var faces := PackedVector3Array()
  	var n_seg := 0
-@@ -329,9 +335,9 @@ func _pneus() -> void:
+@@ -328,10 +335,11 @@ func _pneus() -> void:
+ 			var no := MultiMeshInstance3D.new()
  			no.multimesh = mm
  			no.position = centro
++			no.add_to_group("pneus")
  			if nivel == 0:
 -				no.visibility_range_end = 45.0
 +				no.visibility_range_end = perto

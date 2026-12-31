@@ -7,6 +7,9 @@ detalhe) e a física roda a 120 Hz em vez de 240. O jogo instalado não muda.
 
 A raiz deste repositório é o jogo já exportado (Godot 4.7.2), pronto para hospedagem estática com HTTPS.
 
+Está lento? Abra o link com `?teste` no fim, espere cerca de um minuto e meio e tire um print da tabela: ela mostra
+quantos quadros por segundo o seu aparelho faz com cada parte do cenário ligada ou desligada.
+
 ## Refazer a partir do Kart-Mallucos-Simulador
 
 As mudanças feitas sobre o jogo estão em `fontes/`. Numa cópia do projeto original:
