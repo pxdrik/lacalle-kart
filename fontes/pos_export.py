@@ -10,6 +10,14 @@ def trocar(s, velho, novo):
     assert velho in s, velho
     return s.replace(velho, novo)
 
+# 0) o motor espera os dados salvos (recordes) para sempre: depois de 8 s abre sem eles
+js = ler('index.js')
+js = trocar(js, 'return new Promise(function(resolve,reject){FS.syncfs(true,function(err){',
+            'return new Promise(function(resolve,reject){let acabou=false;const desisto=setTimeout(function(){acabou=true;'
+            'GodotFS._mount_points=[];window.lacalleEtapa?.("sem dados salvos");resolve()},8000);'
+            'FS.syncfs(true,function(err){if(acabou)return;clearTimeout(desisto);window.lacalleEtapa?.("dados ok");')
+gravar('index.js', js)
+
 # 1) cada versao tem os seus nomes de arquivo: sem isso o navegador mistura o motor antigo, que guardou, com o jogo
 #    novo, e a tela de carregamento nunca termina
 h = hashlib.sha1()
@@ -27,10 +35,10 @@ pagina = trocar(pagina, '<script src="index.js">', f'<script src="{n}.js">')
 pagina = trocar(pagina, '"executable":"index"', f'"executable":"{n}"')
 pagina = trocar(pagina, '"index.pck":', f'"{n}.pck":')
 pagina = trocar(pagina, '"index.wasm":', f'"{n}.wasm":')
-# 2) PC (placa que le textura S3TC) baixa o pacote "-pc"; celular baixa o outro
+# 2) PC (placa que le textura S3TC e nao ETC, como a dos celulares) baixa o pacote "-pc"; celular baixa o outro
 pc, wasm = os.path.getsize(os.path.join(d, n + '-pc.pck')), os.path.getsize(os.path.join(d, n + '.wasm'))
 escolha = ("if ((() => { const g = document.createElement('canvas').getContext('webgl2'); "
-           "return !!(g && g.getExtension('WEBGL_compressed_texture_s3tc')); })()) {\n"
+           "return !!(g && g.getExtension('WEBGL_compressed_texture_s3tc') && !g.getExtension('WEBGL_compressed_texture_etc')); })()) {\n"
            f"\tGODOT_CONFIG.mainPack = '{n}-pc.pck';\n"
            f"\tGODOT_CONFIG.fileSizes = {{ '{n}-pc.pck': {pc}, '{n}.wasm': {wasm} }};\n}}\n")
 pagina = trocar(pagina, 'const engine = new Engine(GODOT_CONFIG);', escolha + 'const engine = new Engine(GODOT_CONFIG);')
@@ -38,7 +46,8 @@ pagina = trocar(pagina, 'const engine = new Engine(GODOT_CONFIG);', escolha + 'c
 pagina = trocar(pagina, '</head>', "<script>navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});</script>\n</head>")
 # aviso na tela, com o erro, se o jogo nao abrir (aviso.js ao lado deste arquivo)
 aviso = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'aviso.js'), encoding='utf-8').read()
-pagina = trocar(pagina, '</head>', '<script>\n' + aviso + '</script>\n</head>')
+pagina = trocar(pagina, '</head>', '<script>\n' + aviso.replace('__VERSAO__', n[5:]) + '</script>\n</head>')
+pagina = trocar(pagina, 'engine.startGame({', 'window.lacalleMotor(engine);\n\t\tengine.startGame({')
 gravar('index.html', pagina)
 
 # 3) service worker: versao nova vale na hora e busca tudo no servidor, nao no que o navegador guardou
